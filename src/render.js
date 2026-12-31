@@ -100,7 +100,12 @@ const FX = []
 let shake = 0
 function takeEvents(G) {
   for (const e of G.ev) {
-    if (e.k === 'parry' || e.k === 'tech') { FX.push({ k: e.k, x: e.x, y: e.y, t: 0, life: 16 }); sfx(e.k) }
+    if (e.k === 'parry' || e.k === 'tech') {
+      FX.push({ k: e.k, x: e.x, y: e.y, t: 0, life: 16 }); sfx(e.k)
+      // 取った瞬間：シールドが光ってはじける
+      const p = G.p[e.p]
+      if (e.k === 'parry' && p && p.mv) { const g = barrierGeom(p.mv.id); FX.push({ k: 'shield', x: p.x + p.face * 12, y: p.y + g.cy, face: p.face, s: g.s, t: 0, life: 12 }) }
+    }
     else if (e.k === 'hit' || e.k === 'block') {
       FX.push({ k: e.k, x: e.x, y: e.y, t: 0, life: e.k === 'hit' ? 12 : 9 })
       if (e.k === 'hit') shake = 6
@@ -123,6 +128,8 @@ function drawFx(ctx, cam) {
         ctx.fillRect(Math.round(x + Math.cos(a) * r) - 1, Math.round(y + Math.sin(a) * r) - 1, 3, 3)
       }
       ctx.fillStyle = '#ffd15a'; const s = Math.round(10 * (1 - k)) + 2; ctx.fillRect(x - s / 2, y - s / 2, s, s)
+    } else if (f.k === 'shield') {
+      drawShield(ctx, x, y, f.face, f.s, 5 + Math.min(2, Math.floor(k * 3)), 1, f.t)
     } else if (f.k === 'dust') {
       f.x += f.vx; f.y += f.vy
       ctx.globalAlpha = .55 * (1 - k); ctx.fillStyle = '#e8c9a0'
@@ -205,35 +212,62 @@ function drawTrail(ctx, idx, cam) {
   }
 }
 
-// ---- 当身の青いバリア ----
+// ---- 当身の六角形のバリア ----
+// 絵（fx/barrier）があればそれを使い、なければ六角形をゲームで描く。上段・下段・空中で同じ絵を使い、位置と大きさだけ変える
+function barrierGeom(id) {
+  if (id === 'parryLow' || id === 'parryLowCounter') return { cy: 32, s: .65 }
+  return { cy: id === 'airParry' || id === 'airParryCounter' ? 66 : 82, s: 1 }
+}
+function drawShield(ctx, x, y, face, s, cell, alpha, f) {
+  const sh = SHEETS['fx/barrier']
+  ctx.save(); ctx.translate(x, y); ctx.scale(face * s, s); ctx.globalAlpha = alpha
+  if (sh) {
+    const c = Math.max(0, Math.min(cell, sh.n - 1))
+    ctx.drawImage(sh.img, c % sh.cols * sh.w, Math.floor(c / sh.cols) * sh.h, sh.w, sh.h, -sh.ax, -sh.ay, sh.w, sh.h)
+  } else drawHexShield(ctx, cell, f)
+  ctx.restore()
+}
+// 仮の絵：前へふくらんだ縦長の形を、六角形の網で埋める。cell は絵のコマ番号（0〜1 出現、2〜4 持続、5〜7 取った）
+function drawHexShield(ctx, cell, f) {
+  const rx = 26, ry = 56
+  const grow = cell === 0 ? .45 : cell === 1 ? .8 : 1
+  const hit = cell >= 5
+  ctx.save()
+  ctx.beginPath(); ctx.ellipse(-8, 0, rx, ry * grow, 0, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.clip()
+  const g = ctx.createLinearGradient(-8, 0, rx - 8, 0)
+  g.addColorStop(0, hit ? 'rgba(200,235,255,.25)' : 'rgba(50,120,255,.12)'); g.addColorStop(1, hit ? 'rgba(235,250,255,.75)' : 'rgba(110,190,255,.5)')
+  ctx.fillStyle = g; ctx.fillRect(-10, -ry, rx + 4, ry * 2)
+  // 六角形の網
+  const r = 7, w = r * Math.sqrt(3)
+  ctx.lineWidth = 1
+  let n = 0
+  for (let row = -9; row <= 9; row++) for (let col = -1; col <= 3; col++) {
+    const cx = -8 + col * w + (row & 1 ? w / 2 : 0), cy = row * r * 1.5
+    const lit = ((row * 7 + col * 13 + Math.floor(f / 6)) % 9 + 9) % 9 === 0
+    ctx.strokeStyle = lit || hit ? 'rgba(235,250,255,.95)' : 'rgba(150,215,255,.7)'
+    ctx.beginPath()
+    for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3; ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r) }
+    ctx.closePath(); ctx.stroke()
+    if (lit) { ctx.fillStyle = 'rgba(170,225,255,.45)'; ctx.fill() }
+    n++
+  }
+  ctx.restore()
+  // 縁の光
+  ctx.strokeStyle = 'rgba(80,170,255,.5)'; ctx.lineWidth = 5
+  ctx.beginPath(); ctx.ellipse(-8, 0, rx, ry * grow, 0, -Math.PI / 2, Math.PI / 2); ctx.stroke()
+  ctx.strokeStyle = 'rgba(215,242,255,1)'; ctx.lineWidth = 2
+  ctx.beginPath(); ctx.ellipse(-8, 0, rx, ry * grow, 0, -Math.PI / 2, Math.PI / 2); ctx.stroke()
+}
 function drawBarrier(ctx, p, cam, f) {
   if (p.st !== 'atk' || p.mv.kind !== 'parry') return
   const m = p.mv, end = m.startup + m.active
   if (p.t >= end) return
-  const on = p.t >= m.startup
-  const H = m.id === 'parryLow' ? { cy: 32, ry: 36, rx: 30 } : m.air ? { cy: 64, ry: 56, rx: 34 } : { cy: 82, ry: 56, rx: 34 }
+  const { cy, s } = barrierGeom(m.id)
   // 押し続けて上限が近いときは点滅させる
   const left = (m.holdMax - m.active) - p.holdT
   const blink = p.holdT > 0 && left < 12 && f % 4 < 2
-  const a = on ? (blink ? .45 : 1) : p.t / m.startup * .5
-  const x = Math.round(p.x - cam + p.face * 12), y = Math.round(SIM.FLOOR - p.y - H.cy)
-  ctx.save(); ctx.translate(x, y); ctx.scale(p.face, 1); ctx.globalAlpha = a
-  const g = ctx.createRadialGradient(-H.rx, 0, 2, -H.rx * .3, 0, H.ry)
-  g.addColorStop(0, 'rgba(90,170,255,.05)'); g.addColorStop(.55, 'rgba(60,140,255,.3)'); g.addColorStop(1, 'rgba(150,215,255,.75)')
-  ctx.fillStyle = g
-  ctx.beginPath(); ctx.ellipse(0, 0, H.rx, H.ry, 0, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill()
-  ctx.strokeStyle = 'rgba(80,170,255,.45)'; ctx.lineWidth = 6
-  ctx.beginPath(); ctx.ellipse(0, 0, H.rx, H.ry, 0, -Math.PI / 2, Math.PI / 2); ctx.stroke()
-  ctx.strokeStyle = 'rgba(210,240,255,1)'; ctx.lineWidth = 2
-  ctx.beginPath(); ctx.ellipse(0, 0, H.rx, H.ry, 0, -Math.PI / 2, Math.PI / 2); ctx.stroke()
-  // 表面を流れる光
-  ctx.fillStyle = 'rgba(220,245,255,.8)'
-  for (let i = 0; i < 3; i++) {
-    const k = ((f * 2 + i * 23) % (H.ry * 2)) - H.ry
-    const w = Math.round(H.rx * Math.sqrt(Math.max(0, 1 - (k / H.ry) ** 2)))
-    ctx.fillRect(Math.max(0, w - 7), Math.round(k), 5, 1)
-  }
-  ctx.restore()
+  const cell = p.t < m.startup ? (p.t < 2 ? 0 : 1) : 2 + Math.floor(f / 6) % 3
+  drawShield(ctx, Math.round(p.x - cam + p.face * 12), Math.round(SIM.FLOOR - p.y - cy), p.face, s, cell, blink ? .45 : 1, f)
 }
 
 function drawGame(ctx, G, opt = {}) {

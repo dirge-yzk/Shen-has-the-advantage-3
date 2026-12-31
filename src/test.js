@@ -371,6 +371,17 @@ function skillTests(check) {
     })
     check(`parry -> ${dir > 0 ? 'forward' : 'back'} dash`, st && st.dashDir === dir, st || {})
   }
+  // 15b. ダッシュから出した当身は、左右を押してもダッシュに戻らない
+  {
+    const G = testGame(); place(G, 200, 600)
+    const ids = []
+    runSim(G, 40, f => ({ r: f < 2 || f >= 12 ? 1 : 0, s: f === 0 || f === 8 ? 1 : 0 }), () => ({}), G => {
+      const id = G.p[0].mv ? G.p[0].mv.id : G.p[0].st
+      if (ids[ids.length - 1] !== id) ids.push(id)
+      return false
+    })
+    check('parry from dash cannot dash again', ids.join(',').startsWith('dash,parryHigh') && ids.filter(i => i === 'dash').length === 1, { ids })
+  }
   // 16. ダッシュのスキルを押したまま攻撃を押すとつかみ、離してから押すと斬り
   for (const held of [true, false]) {
     const G = testGame(); place(G, 300, 600)
@@ -438,7 +449,9 @@ function sceneAfter(setup, f1, f2, until, extra = 0, stopAt = 0) {
   for (let f = 0; f < 300; f++) {
     step(G, f1(f, G) || {}, f2(f, G) || {})
     if (typeof recordTrails === 'function') recordTrails(G)
-    const hit = G.ev.some(until); G.ev.length = 0
+    const hit = G.ev.some(until)
+    if (typeof takeEvents === 'function') { const mu = muted; muted = true; takeEvents(G); muted = mu }
+    G.ev.length = 0
     if (hit && left < 0) left = extra
     if (left >= 0 && left-- === 0) break
     if (stopAt && f + 1 >= stopAt) break

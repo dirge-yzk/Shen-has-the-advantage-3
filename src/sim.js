@@ -75,7 +75,7 @@ function readButtons(p) {
 function startMove(G, p, id, o) {
   const m = p.c.moves[id]
   p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
-  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0
+  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.parryFromDash = false
   if (!m.air) p.vx = 0
   if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
   if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
@@ -172,7 +172,7 @@ function runMove(G, p, o, R) {
         // 当身の間に左右を押すと、その向きのダッシュに移る
         const I = p.inp, P = p.prev
         const lp = !!I.l && !P.l, rp = !!I.r && !P.r
-        if (lp !== rp) { p.dashDir = (rp ? 1 : -1) * p.face; startMove(G, p, 'dash'); break }
+        if (lp !== rp && !p.parryFromDash) { p.dashDir = (rp ? 1 : -1) * p.face; startMove(G, p, 'dash'); break }
         // スキルを押したまま攻撃を押すと、つかみ
         if (p.buf > 0 && I.s) { startMove(G, p, 'grab'); break }
       }
@@ -208,7 +208,8 @@ function runMove(G, p, o, R) {
         // スキルを押したまま攻撃を押すと、つかみ（攻撃+スキルになるため）
         if (p.gbuf > 0 || (p.buf > 0 && p.inp.s)) { startMove(G, p, 'grab'); break }
         if (p.buf > 0) { startMove(G, p, 'dashSlash', o); break }
-        if (p.sbuf > 0) { startMove(G, p, R.down ? 'parryLow' : 'parryHigh'); break }
+        // ダッシュから出した当身は、もうダッシュに戻れない（ダッシュと当身を隙なしで繰り返せないように）
+        if (p.sbuf > 0) { startMove(G, p, R.down ? 'parryLow' : 'parryHigh'); p.parryFromDash = true; break }
       }
       if (t >= m.total) endMove(p, R)
       break
