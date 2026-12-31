@@ -32,23 +32,48 @@ function measureGround(id, dist, guard) {
   return { res: res || 'miss', adv: tA >= 0 && tD >= 0 ? tD - tA : null }
 }
 
-// 跳び込みの空中技。当たる時に押す
+// 跳び込みの空中技。押す時と間合いを変えて、当たったものすべての有利を測る
 function measureAir(id, guard) {
-  for (let when = 4; when < 40; when++) {
-    for (const dist of [110, 140, 170]) {
+  const found = []
+  for (let when = 4; when < 40; when += 2) {
+    for (const dist of [100, 130, 160, 190]) {
       const G = testGame()
       place(G, 300, 300 + dist)
-      let res = null
-      for (let f = 0; f < 160 && !res; f++) {
-        const i1 = { u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, a: f === 6 + when ? 1 : 0, d: id === 'dive' && f >= 6 + when ? 1 : 0 }
+      let res = null, tA = -1, tD = -1
+      for (let f = 0; f < 200; f++) {
+        const i1 = { u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, a: f === 6 + when ? 1 : 0, d: id === "dive" && f >= 6 + when ? 1 : 0 }
         step(G, i1, GUARD[guard])
-        for (const e of G.ev) if (e.k === 'hit' || e.k === 'block') res = e.k
+        for (const e of G.ev) if (!res && (e.k === "hit" || e.k === "block") && e.p === 1) res = e.k
         G.ev.length = 0
+        if (res && G.stop === 0) {
+          if (tA < 0 && canAct(G.p[0])) tA = f
+          if (tD < 0 && canAct(G.p[1])) tD = f
+          if (tA >= 0 && tD >= 0) break
+        }
       }
-      if (res) return { res, when, dist }
+      if (res) found.push({ res, adv: tD - tA, when, dist, y: 0 })
     }
   }
-  return { res: 'miss' }
+  return found
+}
+
+// 前ジャンプの空中 N 攻撃に、対空を早め〜遅めで出す
+function antiAirTable() {
+  const tally = { aa: 0, jumper: 0, trade: 0, none: 0 }
+  for (const dist of [120, 150, 180]) for (const when of [6, 10, 14, 18]) for (let aaAt = 8; aaAt <= 40; aaAt += 2) {
+    const G = testGame()
+    place(G, 300, 300 + dist)
+    let p1hit = false, p2hit = false
+    for (let f = 0; f < 120; f++) {
+      const i2 = { u: f < 3 ? 1 : 0, l: f < 8 ? 1 : 0, a: f === 6 + when ? 1 : 0 }
+      const i1 = { l: 1, a: f === aaAt ? 1 : 0 }
+      step(G, i1, i2)
+      for (const e of G.ev) if (e.k === "hit") { if (e.p === 1) p1hit = true; else p2hit = true }
+      G.ev.length = 0
+    }
+    tally[p1hit && p2hit ? "trade" : p1hit ? "aa" : p2hit ? "jumper" : "none"]++
+  }
+  return tally
 }
 
 function runTests() {
@@ -69,11 +94,14 @@ function runTests() {
   }
   for (const id of ['airSlash', 'dive']) {
     for (const g of ['none', 'stand', 'crouch']) {
-      const r = measureAir(id, g)
+      const rs = measureAir(id, g)
       const want = g === 'stand' ? 'block' : 'hit'
-      check(`${id} vs ${g}`, r.res === want, { got: r.res, want, when: r.when, dist: r.dist })
+      const adv = want === 'hit' ? M[id].onHit : M[id].onBlock
+      const advs = [...new Set(rs.map(r => r.adv))]
+      check(`${id} vs ${g}`, rs.length > 0 && rs.every(r => r.res === want && r.adv === adv), { got: [...new Set(rs.map(r => r.res))], want, n: rs.length, advs, wantAdv: adv })
     }
   }
+  out.antiAir = antiAirTable()
   // 空中で食らうとダウン
   {
     const G = testGame(); place(G, 300, 345)

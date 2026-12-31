@@ -43,9 +43,9 @@ const CHARS = {
       },
       // 地上 後ろ 攻撃：対空。上半身の食らい判定が小さい
       antiAir: {
-        sheet: 'shen/anti-air', cells: [0, 1, 2, 3, 4], dur: [3, 3, 4, 10, 8], hitCell: 2,
+        sheet: 'shen/anti-air', cells: [0, 1, 2, 3, 4], dur: [3, 3, 6, 8, 8], hitCell: 2,
         dmg: 9, guard: 'any', onHit: 1, onBlock: -6,
-        box: [-15, 95, 50, 195], hurt: [-24, 0, 24, 90],
+        box: [-10, 60, 75, 200], hurt: [-24, 0, 24, 75],
       },
       // 地上 下 攻撃：しゃがみから足元を斬る
       lowSlash: {
@@ -56,13 +56,13 @@ const CHARS = {
       // 空中 N・前 攻撃：振り下ろし
       airSlash: {
         sheet: 'shen/air-slash', cells: [0, 1, 2, 3], dur: [3, 3, 6, 999], hitCell: 2,
-        dmg: 8, guard: 'stand', air: true, hitStun: 16, blockStun: 12,
-        box: [15, 5, 90, 75],
+        dmg: 8, guard: 'stand', air: true, onHit: 3, onBlock: 0,
+        box: [15, 10, 75, 70],
       },
       // 空中 下 攻撃：とんおり（斜め下へ急降下）
       dive: {
         sheet: 'shen/dive', cells: [0, 1], dur: [5, 999], hitCell: 1,
-        dmg: 7, guard: 'stand', air: true, hitStun: 16, blockStun: 10,
+        dmg: 7, guard: 'stand', air: true, onHit: 2, onBlock: -2,
         dive: { vx: 3.2, vy: -6.5 }, landCell: 2, landTime: 10,
         box: [35, 0, 95, 45],
       },

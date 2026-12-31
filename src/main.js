@@ -14,18 +14,19 @@ const KEYS = {
   l: ['KeyA', 'ArrowLeft'], r: ['KeyD', 'ArrowRight'], u: ['KeyW', 'ArrowUp'], d: ['KeyS', 'ArrowDown'],
   a: ['KeyJ', 'KeyZ'], s: ['KeyK', 'KeyX'],
 }
-const down = new Set()
+const down = new Set(), tapped = new Set()  // tapped: フレームの間に押して離したキーも拾う
 addEventListener('keydown', e => {
   if (!AC) { try { AC = new AudioContext() } catch (_) { } }
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault()
   if (!e.repeat) onKey(e.code)
-  down.add(e.code)
+  down.add(e.code); tapped.add(e.code)
 })
 addEventListener('keyup', e => down.delete(e.code))
 addEventListener('blur', () => down.clear())
 function readPad() {
   const o = noInput()
-  for (const k in KEYS) if (KEYS[k].some(c => down.has(c))) o[k] = 1
+  for (const k in KEYS) if (KEYS[k].some(c => down.has(c) || tapped.has(c))) o[k] = 1
+  tapped.clear()
   return o
 }
 
@@ -52,7 +53,7 @@ function onKey(code) {
   if (code === 'KeyH') boxes = !boxes
   if (code === 'KeyM') muted = !muted
   if (scene === 'menu') {
-    if (code === 'ArrowUp' || code === 'KeyW') menuSel = (menuSel + MENU.length) % (MENU.length + 1) - 0, menuSel = (menuSel + MENU.length) % (MENU.length + 1)
+    if (code === 'ArrowUp' || code === 'KeyW') menuSel = (menuSel + MENU.length) % (MENU.length + 1)
     if (code === 'ArrowDown' || code === 'KeyS') menuSel = (menuSel + 1) % (MENU.length + 1)
     if (menuSel === MENU.length && (code === 'ArrowLeft' || code === 'KeyA')) level = (level + 2) % 3
     if (menuSel === MENU.length && (code === 'ArrowRight' || code === 'KeyD')) level = (level + 1) % 3
@@ -103,13 +104,13 @@ function drawOverlay() {
 let last = 0, acc = 0
 function frame(now) {
   requestAnimationFrame(frame)
-  const dt = Math.min(100, now - (last || now)); last = now
+  const dt = Math.min(250, now - (last || now)); last = now
   help.style.display = scene === 'menu' ? '' : 'none'
   if (scene === 'menu') { drawMenu(); return }
   if (!paused) {
     acc += dt
     let n = 0
-    while (acc >= 1000 / 60 && n < 5) {
+    while (acc >= 1000 / 60 && n < 15) {
       const pad = readPad()
       const i1 = cpus[0] ? cpuInput(G, 0, cpus[0]) : pad
       const i2 = cpus[1] ? cpuInput(G, 1, cpus[1]) : noInput()
@@ -117,7 +118,7 @@ function frame(now) {
       takeEvents(G)
       acc -= 1000 / 60; n++
     }
-    if (n === 5) acc = 0
+    if (n === 15) acc = 0
   }
   drawGame(ctx, G, { boxes })
   drawOverlay()

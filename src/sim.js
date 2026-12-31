@@ -233,6 +233,12 @@ function hitBox(p) {
 
 const overlap = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 
+function airRemain(a, m) {
+  let y = a.y, vy = a.vy, n = 0
+  while (y > 0 && n < 300) { vy -= a.c.gravity; y += vy; n++ }
+  return n + (m.landTime || SIM.LAND)
+}
+
 function canGuard(d, a, guard) {
   if (!(canAct(d) || d.st === 'block')) return false
   const I = d.inp
@@ -271,8 +277,9 @@ function applyHit(G, { a, d, hb, hurt, m, at }) {
     if (d.hp === 0) koStart(G)
     return
   }
-  const remain = m.air ? 0 : m.total - at
-  d.stun = m.air ? (blocked ? m.blockStun : m.hitStun) : remain + (blocked ? m.onBlock : m.onHit)
+  // 空中技は、攻撃した側が着地して動けるまでのフレームを先に数える。コンボにならないように
+  const remain = m.air ? airRemain(a, m) : m.total - at
+  d.stun = remain + (blocked ? m.onBlock : m.onHit)
   d.low = blocked ? !!d.inp.d : canAct(d) ? d.st === 'crouch' : d.st === 'hit' ? d.low : d.st === 'atk' ? !!d.mv.crouching : false
   d.st = blocked ? 'block' : 'hit'; d.t = 0; d.mv = null; d.vx = 0
   d.pushV = dir * (blocked ? SIM.PUSH_BLOCK : SIM.PUSH_HIT) / SIM.PUSH_T; d.pushT = SIM.PUSH_T
