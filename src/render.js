@@ -68,7 +68,8 @@ function pose(p) {
     }
     case 'crouch': return [A.crouch.sheet, t < 3 ? 0 : 1 + Math.floor(t / 16) % 2]
     case 'prejump': return [A.jump.sheet, 0]
-    case 'air': return [A.jump.sheet, p.vy > 1.5 ? 1 : p.vy < -1.5 ? 3 : 2]
+    case 'air': if (p.helpless) return [A.jump.sheet, 3]
+      return [A.jump.sheet, p.vy > 1.5 ? 1 : p.vy < -1.5 ? 3 : 2]
     case 'land':
       if (p.landCell >= 0 && p.landMv) return [p.landMv.sheet, p.landCell]
       return [A.jump.sheet, 4]
@@ -84,6 +85,8 @@ function pose(p) {
       return [A.down.sheet, 3 + Math.min(2, Math.floor((t - SIM.DOWN_TIME) / (SIM.WAKE / 3)))]
     }
     case 'win': return [A.win.sheet, Math.min(3, Math.floor(t / A.win.each))]
+    case 'parried': return p.y > 0 ? [A.airHit.sheet, 0] : [A.hit.sheet, 1]
+    case 'thrown': return [A.thrown.sheet, p.thrownCell, p.thrownFace]
   }
   return [A.idle.sheet, 0]
 }
@@ -93,7 +96,8 @@ const FX = []
 let shake = 0
 function takeEvents(G) {
   for (const e of G.ev) {
-    if (e.k === 'hit' || e.k === 'block') {
+    if (e.k === 'parry' || e.k === 'tech') { FX.push({ k: e.k, x: e.x, y: e.y, t: 0, life: 16 }); sfx(e.k) }
+    else if (e.k === 'hit' || e.k === 'block') {
       FX.push({ k: e.k, x: e.x, y: e.y, t: 0, life: e.k === 'hit' ? 12 : 9 })
       if (e.k === 'hit') shake = 6
       sfx(e.k)
@@ -115,6 +119,10 @@ function drawFx(ctx, cam) {
         ctx.fillRect(Math.round(x + Math.cos(a) * r) - 1, Math.round(y + Math.sin(a) * r) - 1, 3, 3)
       }
       ctx.fillStyle = '#ffd15a'; const s = Math.round(10 * (1 - k)) + 2; ctx.fillRect(x - s / 2, y - s / 2, s, s)
+    } else if (f.k === 'parry' || f.k === 'tech') {
+      ctx.strokeStyle = f.k === 'parry' ? '#d9b8ff' : '#ffffff'; ctx.lineWidth = 3
+      ctx.beginPath(); ctx.arc(x, y, 4 + k * 30, 0, Math.PI * 2); ctx.stroke()
+      ctx.fillStyle = '#fff'; ctx.fillRect(x - 12 - k * 20, y - 1, 24 + k * 40, 2)
     } else {
       ctx.strokeStyle = '#9fd8ff'; ctx.lineWidth = 2
       ctx.beginPath(); ctx.arc(x, y, 5 + k * 14, 0, Math.PI * 2); ctx.stroke()
@@ -145,9 +153,9 @@ function drawGame(ctx, G, opt = {}) {
   // 攻撃している側を手前に
   const order = [...G.p].sort((a, b) => (a.st === 'atk') - (b.st === 'atk'))
   for (const p of order) {
-    const [key, cell] = pose(p)
+    const [key, cell, face] = pose(p)
     const alt = p.idx === 1 && G.p[0].ch === G.p[1].ch
-    drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y, p.face, alt)
+    drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y, face || p.face, alt)
   }
   drawFx(ctx, cam)
   if (opt.boxes) drawBoxes(ctx, G, cam)
@@ -237,4 +245,8 @@ function sfx(k) {
   if (k === 'hit') { noise(.12, .35, 300); tone(180, 60, .12, 'square', .12) }
   if (k === 'block') tone(900, 600, .06, 'triangle', .12)
   if (k === 'thud') tone(120, 40, .18, 'sine', .25)
+  if (k === 'parry') { tone(1400, 2200, .12, 'triangle', .14); tone(700, 1100, .2, 'sine', .1) }
+  if (k === 'tech') tone(600, 300, .1, 'square', .1)
+  if (k === 'grab') tone(220, 160, .08, 'square', .1)
+  if (k === 'dash') noise(.14, .1, 1200)
 }

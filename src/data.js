@@ -26,6 +26,7 @@ const CHARS = {
       crouchHit: { sheet: 'shen/crouch-hit' },
       airHit: { sheet: 'shen/air-hit' },
       down: { sheet: 'shen/down' },
+      thrown: { sheet: 'shen/thrown' },
       win: { sheet: 'shen/win', each: 12 },
     },
     moves: {
@@ -38,7 +39,7 @@ const CHARS = {
       // 地上 前 攻撃：前進して突く
       thrust: {
         sheet: 'shen/thrust', cells: [0, 1, 2, 3, 4], dur: [5, 4, 3, 8, 8], hitCell: 2,
-        dmg: 9, guard: 'any', onHit: 1, onBlock: -3, advance: 2.5,
+        dmg: 9, guard: 'any', onHit: 1, onBlock: -3, advance: 6,
         box: [40, 50, 140, 85], ext: [24, 55, 90, 82],
       },
       // 地上 後ろ 攻撃：対空。上半身の食らい判定が小さい
@@ -66,6 +67,64 @@ const CHARS = {
         dive: { vx: 3.2, vy: -6.5 }, landCell: 2, landTime: 10,
         box: [35, 0, 95, 45],
       },
+
+      // ---- スキル ----
+      // 地上 N スキル：上半身の当身（中段・上段の物理を取る）
+      parryHigh: {
+        kind: 'parry', sheet: 'shen/parry-high', cells: [0, 1, 2, 0], dur: [3, 8, 13, 18], hitCell: 1, activeLen: 21,
+        catches: ['any', 'stand'], counter: 'parryHighCounter', grabbable: true,
+      },
+      parryHighCounter: {
+        kind: 'counter', sheet: 'shen/parry-high-counter', cells: [0, 1, 2, 3], dur: [4, 5, 3, 14], hitCell: 2,
+        dmg: 12, reach: 90,
+      },
+      // 地上 下スキル：下段の当身
+      parryLow: {
+        kind: 'parry', sheet: 'shen/parry-low', cells: [0, 1, 0], dur: [3, 21, 18], hitCell: 1,
+        catches: ['crouch'], counter: 'parryLowCounter', crouching: true, grabbable: true,
+      },
+      parryLowCounter: {
+        kind: 'counter', sheet: 'shen/parry-low-counter', cells: [0, 1, 2], dur: [4, 3, 14], hitCell: 1,
+        dmg: 10, reach: 90, crouching: true,
+      },
+      // 地上 前・後ろスキル：ダッシュ。体をすり抜ける
+      dash: {
+        kind: 'dash', sheet: 'shen/dash', cells: [0, 1, 2, 1, 2, 1, 2, 0], dur: [3, 3, 3, 3, 3, 3, 3, 12],
+        moveFrom: 3, moveTo: 21, speed: 13.5, crouching: true, grabbable: true,
+      },
+      // ダッシュ中に攻撃：その場で斬る。斬る時に相手の方を向く
+      dashSlash: {
+        kind: 'strike', sheet: 'shen/dash-slash', cells: [0, 1, 2, 3], dur: [3, 3, 3, 12], hitCell: 2,
+        dmg: 10, guard: 'any', onHit: 0, onBlock: -3, down: true, turn: true,
+        box: [30, 30, 120, 100], ext: [24, 40, 80, 95],
+      },
+      // 攻撃+スキル：つかみ
+      grab: {
+        kind: 'grab', sheet: 'shen/grab', cells: [0, 1, 2], dur: [5, 2, 18], hitCell: 1,
+        range: 85, throw: 'throw',
+      },
+      throw: {
+        kind: 'throw', sheet: 'shen/throw', cells: [0, 1, 2, 3], dur: [8, 10, 10, 14],
+        dmg: 12, tech: 5, slam: 3, anchor: [72, 166],
+        // 投げられる相手の位置と絵（assets/shen/throw.json の victim）
+        victim: (typeof ASSETS !== 'undefined' && ASSETS.meta['shen/throw'] && ASSETS.meta['shen/throw'].victim) || [
+          { frame: 0, flip: true, at: [145, 161] }, { frame: 1, flip: true, at: [88, 131] },
+          { frame: 2, flip: false, at: [165, 158] }, { frame: 2, flip: false, at: [200, 166] }],
+      },
+      // 空中スキル：空中ダッシュ（1回のジャンプで1回）
+      airDash: {
+        kind: 'airdash', air: true, sheet: 'shen/air-dash', cells: [0, 1], dur: [3, 14],
+        moveFrom: 3, moveTo: 17, speed: 7,
+      },
+      // 空中ダッシュ中にスキル：空中当身（物理をすべて取る）
+      airParry: {
+        kind: 'parry', air: true, sheet: 'shen/air-parry', cells: [0, 1], dur: [3, 999], hitCell: 1, activeLen: 14,
+        catches: ['any', 'stand', 'crouch'], counter: 'airParryCounter',
+      },
+      airParryCounter: {
+        kind: 'counter', air: true, sheet: 'shen/air-parry-counter', cells: [0, 1, 2], dur: [3, 5, 999], hitCell: 2,
+        dmg: 10, reach: 70,
+      },
     },
   },
 }
@@ -79,10 +138,22 @@ function pickMove(air, fwd, back, down) {
   return 'slash'
 }
 
-// 技の発生・持続・硬直を dur から求める
+// 地上スキル（N・下・前・後ろ）
+function pickSkill(air, fwd, back, down) {
+  if (air) return 'airDash'
+  if (down) return 'parryLow'
+  if (fwd || back) return 'dash'
+  return 'parryHigh'
+}
+
+// 技の発生・持続・硬直を dur から求める。kind のない技は打撃
 for (const c of Object.values(CHARS)) for (const [id, m] of Object.entries(c.moves)) {
   m.id = id
-  m.startup = m.dur.slice(0, m.hitCell).reduce((a, b) => a + b, 0)
-  m.active = m.dur[m.hitCell]
+  m.kind = m.kind || 'strike'
   m.total = m.dur.reduce((a, b) => a + b, 0)
+  if (m.hitCell === undefined) { m.startup = m.total; m.active = 0 }
+  else {
+    m.startup = m.dur.slice(0, m.hitCell).reduce((a, b) => a + b, 0)
+    m.active = m.activeLen || m.dur[m.hitCell]
+  }
 }

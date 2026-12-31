@@ -5,9 +5,10 @@ const SIM = {
   STAGE: 720, VIEW: 480, FLOOR: 228, WALL: 24,
   HP: 1000, ROUND: 99 * 60, WINS: 2,
   INTRO: 100, KO_TIME: 200,
-  STOP_HIT: 8, STOP_BLOCK: 6,
+  STOP_HIT: 8, STOP_BLOCK: 6, STOP_PARRY: 10,
   PUSH_HIT: 14, PUSH_BLOCK: 18, PUSH_T: 8,
-  BUF: 4, PREJUMP: 4, LAND: 4, DOWN_TIME: 50, WAKE: 18,
+  BUF: 4, GRAB_WIN: 3, PREJUMP: 4, LAND: 4, DOWN_TIME: 50, WAKE: 18, WAKE_GUARD: 8,
+  PARRIED_MAX: 60, TECH_STUN: 14,
 }
 
 const noInput = () => ({ l: 0, r: 0, u: 0, d: 0, a: 0, s: 0 })
@@ -23,7 +24,9 @@ function newPlayer(ch, idx) {
   return {
     idx, ch, c: CHARS[ch], x: 0, y: 0, px: 0, vx: 0, vy: 0, face: 1, hp: SIM.HP,
     st: 'idle', t: 0, mv: null, hitDone: false, stun: 0, low: false,
-    pushV: 0, pushT: 0, buf: 0, jdir: 0, walkDir: 0, land: 0, landCell: -1,
+    pushV: 0, pushT: 0, jdir: 0, walkDir: 0, land: 0, landCell: -1,
+    buf: 0, sbuf: 0, gbuf: 0, aT: 99, sT: 99,
+    airDash: false, helpless: false, wakeT: 99, dashDir: 1, thrownCell: 0, thrownFace: 1, thrownBy: -1,
     inp: noInput(), prev: noInput(), calm: 0,
   }
 }
@@ -49,31 +52,51 @@ function resetRound(G) {
   G.phase = 'intro'; G.pt = 0; G.stop = 0; G.koBy = null
 }
 
-const onGround = p => p.y <= 0 && p.st !== 'air' && p.st !== 'airhit' && !(p.st === 'atk' && p.mv.air)
+const isAir = p => p.st === 'air' || p.st === 'airhit' || (p.st === 'atk' && p.mv.air) || (p.st === 'parried' && p.y > 0)
+const onGround = p => !isAir(p) && p.st !== 'thrown'
 const canAct = p => p.st === 'idle' || p.st === 'walk' || p.st === 'crouch'
-const isAir = p => p.st === 'air' || p.st === 'airhit' || (p.st === 'atk' && p.mv.air)
 function rel(p) {
   const I = p.inp
   return { fwd: p.face > 0 ? I.r : I.l, back: p.face > 0 ? I.l : I.r, up: I.u, down: I.d }
 }
 function setSt(p, st) { if (p.st !== st) { p.st = st; p.t = 0 } }
 
-function startMove(G, p, id) {
+// ボタンの押した瞬間と、同時押し（つかみ）の受け付け。ヒットストップ中も数える
+function readButtons(p) {
+  const I = p.inp, P = p.prev
+  const aP = I.a && !P.a, sP = I.s && !P.s
+  p.aT = aP ? 0 : p.aT + 1
+  p.sT = sP ? 0 : p.sT + 1
+  p.buf = aP ? SIM.BUF : Math.max(0, p.buf - 1)
+  p.sbuf = sP ? SIM.BUF : Math.max(0, p.sbuf - 1)
+  p.gbuf = (aP && p.sT <= SIM.GRAB_WIN) || (sP && p.aT <= SIM.GRAB_WIN) ? SIM.BUF : Math.max(0, p.gbuf - 1)
+}
+
+function startMove(G, p, id, o) {
   const m = p.c.moves[id]
-  p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false; p.buf = 0
+  p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
+  p.buf = p.sbuf = p.gbuf = 0
   if (!m.air) p.vx = 0
-  G.ev.push({ k: 'swing', p: p.idx })
+  if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
+  if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
+}
+
+function startSkill(G, p, R, air) {
+  const id = pickSkill(air, R.fwd, R.back, R.down)
+  p.dashDir = R.back ? -1 : 1
+  if (id === 'airDash') p.airDash = true
+  startMove(G, p, id)
 }
 
 // 1人分の操作と状態の進行
 function control(G, p, o) {
-  const c = p.c, I = p.inp, P = p.prev, R = rel(p)
-  if (I.a && !P.a) p.buf = SIM.BUF
-  else if (p.buf > 0) p.buf--
-  p.t++
+  const c = p.c, R = rel(p)
+  p.t++; p.wakeT++
   switch (p.st) {
     case 'idle': case 'walk': case 'crouch': {
+      if (p.gbuf > 0) { startMove(G, p, 'grab'); break }
       if (p.buf > 0) { startMove(G, p, pickMove(false, R.fwd, R.back, R.down)); break }
+      if (p.sbuf > 0) { startSkill(G, p, R, false); break }
       if (R.up) { setSt(p, 'prejump'); p.vx = 0; break }
       if (R.down) { setSt(p, 'crouch'); p.vx = 0; break }
       if (R.fwd || R.back) {
@@ -92,19 +115,14 @@ function control(G, p, o) {
       }
       break
     case 'air':
+      if (p.helpless) break
       airControl(p, R)
       if (p.buf > 0) startMove(G, p, pickMove(true, R.fwd, R.back, R.down))
+      else if (p.sbuf > 0 && !p.airDash) startSkill(G, p, R, true)
       break
-    case 'atk': {
-      const m = p.mv
-      if (m.advance && p.t <= m.startup) p.vx = p.face * m.advance
-      else if (!m.air) p.vx = 0
-      if (m.dive && p.t === m.startup) { p.vx = p.face * m.dive.vx; p.vy = m.dive.vy }
-      if (m.dive && p.t < m.startup) p.vy = Math.max(p.vy, 0) * .5
-      if (m.air && !m.dive) airControl(p, R)
-      if (!m.air && p.t >= m.total) { setSt(p, R.down ? 'crouch' : 'idle'); p.mv = null }
+    case 'atk':
+      runMove(G, p, o, R)
       break
-    }
     case 'land':
       p.vx = 0
       if (p.t >= p.land) { setSt(p, R.down ? 'crouch' : 'idle'); p.landCell = -1 }
@@ -113,14 +131,94 @@ function control(G, p, o) {
       p.vx = 0
       if (--p.stun <= 0) setSt(p, R.down ? 'crouch' : 'idle')
       break
-    case 'airhit':
+    case 'parried':
+      p.vx = 0; p.vy = 0
+      if (p.t > SIM.PARRIED_MAX) setSt(p, p.y > 0 ? 'air' : 'idle')
+      break
+    case 'thrown': case 'airhit': case 'win':
       break
     case 'down':
       p.vx = 0
-      if (p.hp > 0 && p.t >= SIM.DOWN_TIME + SIM.WAKE) setSt(p, 'idle')
+      if (p.hp > 0 && p.t >= SIM.DOWN_TIME + SIM.WAKE) { setSt(p, 'idle'); p.wakeT = 0 }
       break
-    case 'win':
+  }
+}
+
+function endMove(p, R) { setSt(p, R.down ? 'crouch' : 'idle'); p.mv = null }
+
+// 技の進行
+function runMove(G, p, o, R) {
+  const m = p.mv, t = p.t
+  // 先に押した技を、3 フレーム以内ならつかみに切り替える（地上だけ）
+  if (!m.air && p.gbuf > 0 && t <= SIM.GRAB_WIN && (m.kind === 'strike' || m.kind === 'parry' || m.kind === 'dash')) {
+    startMove(G, p, 'grab'); return
+  }
+  switch (m.kind) {
+    case 'strike':
+      if (m.advance && t <= m.startup) p.vx = p.face * m.advance
+      else if (!m.air) p.vx = 0
+      if (m.dive && t === m.startup) { p.vx = p.face * m.dive.vx; p.vy = m.dive.vy }
+      if (m.dive && t < m.startup) p.vy = Math.max(p.vy, 0) * .5
+      if (m.air && !m.dive && !p.fromDash) airControl(p, R)
+      if (!m.air && t >= m.total) endMove(p, R)
+      break
+    case 'parry':
+      if (!m.air) { p.vx = 0; if (t >= m.total) endMove(p, R) }
+      else if (t >= m.startup + m.active) p.helpless = true
+      break
+    case 'counter': {
+      // 間合いを詰めて、決まった時に必ず当てる
+      const dx = o.x - p.x
+      if (o.x !== p.x) p.face = dx > 0 ? 1 : -1
+      if (t < m.startup) {
+        const left = m.startup - t + 1
+        if (m.air) {
+          const tx = o.x - p.face * m.reach, ty = Math.max(0, o.y + (o.y > 0 ? 10 : 30))
+          p.vx = (tx - p.x) / left; p.vy = (ty - p.y) / left
+        } else {
+          const want = Math.abs(dx) - m.reach
+          p.vx = want > 0 ? Math.sign(dx) * Math.min(want / left + 1, 14) : 0
+        }
+      } else if (!m.air) p.vx = 0
+      if (t === m.startup) {
+        if (m.air) { p.vx = p.face * 1; p.vy = 1 }
+        if (o.st === 'parried') counterHit(G, p, o, m)
+      }
+      if (!m.air && t >= m.total) endMove(p, R)
+      break
+    }
+    case 'dash': {
+      const moving = t >= m.moveFrom && t < m.moveTo
+      p.vx = moving ? p.dashDir * p.face * m.speed : 0
+      if (moving) {
+        if (p.gbuf > 0) { startMove(G, p, 'grab'); break }
+        if (p.buf > 0) { startMove(G, p, 'dashSlash', o); break }
+        if (p.sbuf > 0) { startMove(G, p, R.down ? 'parryLow' : 'parryHigh'); break }
+      }
+      if (t >= m.total) endMove(p, R)
+      break
+    }
+    case 'airdash': {
+      const moving = t >= m.moveFrom && t < m.moveTo
+      p.vy = 0
+      p.vx = moving ? p.dashDir * p.face * m.speed : 0
+      if (moving) {
+        if (p.buf > 0) { const keep = p.vx; startMove(G, p, pickMove(true, R.fwd, R.back, R.down)); p.vx = keep * .6; p.fromDash = true; break }
+        if (p.sbuf > 0) { startMove(G, p, 'airParry'); p.vx *= .3; break }
+      }
+      if (t >= m.moveTo) {
+        p.st = 'air'; p.t = 0; p.mv = null; p.helpless = true
+        p.vx = p.dashDir * p.face * 2; p.baseVx = p.vx
+      }
+      break
+    }
+    case 'grab':
       p.vx = 0
+      if (t >= m.total) endMove(p, R)
+      break
+    case 'throw':
+      throwStep(G, p, o, m)
+      if (p.st === 'atk' && p.mv === m && t >= m.total) endMove(p, R)
       break
   }
 }
@@ -135,8 +233,11 @@ function airControl(p, R) {
 // 動きと着地
 function physics(G, p) {
   p.px = p.x
+  if (p.st === 'thrown' || p.st === 'parried') return
   if (isAir(p)) {
-    p.vy -= p.c.gravity
+    const m = p.st === 'atk' ? p.mv : null
+    const float = m && ((m.kind === 'airdash') || (m.kind === 'counter' && p.t < m.startup))
+    if (!float) p.vy -= p.c.gravity
     p.y += p.vy
     p.x += p.vx
     if (p.y <= 0) { p.y = 0; p.vy = 0; landed(G, p) }
@@ -152,13 +253,14 @@ function physics(G, p) {
 }
 
 function landed(G, p) {
+  p.airDash = false; p.helpless = false; p.fromDash = false
   if (p.st === 'airhit') { setSt(p, 'down'); p.vx = 0; G.ev.push({ k: 'thud', p: p.idx }); return }
   const m = p.st === 'atk' ? p.mv : null
   p.vx = 0; p.baseVx = undefined
   p.st = 'land'; p.t = 0
   p.land = m && m.landTime ? m.landTime : SIM.LAND
   p.landCell = m && m.landCell !== undefined ? m.landCell : -1
-  p.landMv = m
+  p.landMv = m && m.landCell !== undefined ? m : null
   p.mv = null
 }
 
@@ -166,7 +268,7 @@ function landed(G, p) {
 function separate(G) {
   const [a, b] = G.p
   const pa = pushBox(a), pb = pushBox(b)
-  if (pa && pb && pa[0] < pb[2] && pb[0] < pa[2] && pa[1] < pb[3] && pb[1] < pa[3]) {
+  if (pa && pb && overlap(pa, pb)) {
     const s = a.x < b.x ? -1 : a.x > b.x ? 1 : (a.face > 0 ? -1 : 1)
     const ov = Math.min(pa[2], pb[2]) - Math.max(pa[0], pb[0])
     a.x += s * ov / 2; b.x -= s * ov / 2
@@ -184,7 +286,7 @@ function separate(G) {
   }
   // まだ重なっていれば、壁にいない方を動かす
   const pa2 = pushBox(a), pb2 = pushBox(b)
-  if (pa2 && pb2 && pa2[0] < pb2[2] && pb2[0] < pa2[2] && pa2[1] < pb2[3] && pb2[1] < pa2[3]) {
+  if (pa2 && pb2 && overlap(pa2, pb2)) {
     const ov = Math.min(pa2[2], pb2[2]) - Math.max(pa2[0], pb2[0])
     const s = a.x < b.x ? -1 : 1
     if (a.x <= lo + .01 || a.x >= hi - .01) b.x -= s * ov; else a.x += s * ov
@@ -193,7 +295,8 @@ function separate(G) {
 
 function pushBox(p) {
   const k = p.c.push
-  if (p.st === 'down') return null
+  if (p.st === 'down' || p.st === 'thrown') return null
+  if (p.st === 'atk' && p.mv.kind === 'dash') return null // ダッシュは体をすり抜ける
   if (isAir(p)) return [p.x - k.w, p.y + k.airY, p.x + k.w, p.y + k.airY + k.airH]
   return [p.x - k.w, 0, p.x + k.w, k.h]
 }
@@ -208,12 +311,14 @@ function worldBox(p, b) {
 function hurtBoxes(p) {
   const h = p.c.hurt
   switch (p.st) {
-    case 'airhit': case 'down': case 'win': return []
+    case 'airhit': case 'down': case 'win': case 'thrown': return []
     case 'air': return [worldBox(p, h.air)]
     case 'crouch': return [worldBox(p, h.crouch)]
     case 'hit': case 'block': return [worldBox(p, p.low ? h.crouch : h.stand)]
+    case 'parried': return [worldBox(p, p.y > 0 ? h.air : h.stand)]
     case 'atk': {
       const m = p.mv
+      if (m.kind === 'throw') return []
       if (m.air) return [worldBox(p, h.air)]
       const out = [worldBox(p, m.hurt || (m.crouching ? h.crouch : h.stand))]
       if (m.ext && p.t >= m.startup) out.push(worldBox(p, m.ext))
@@ -225,7 +330,7 @@ function hurtBoxes(p) {
 }
 
 function hitBox(p) {
-  if (p.st !== 'atk' || p.hitDone) return null
+  if (p.st !== 'atk' || p.hitDone || p.mv.kind !== 'strike') return null
   const m = p.mv
   const on = m.dive ? p.t >= m.startup : p.t >= m.startup && p.t < m.startup + m.active
   return on ? worldBox(p, m.box) : null
@@ -249,15 +354,54 @@ function canGuard(d, a, guard) {
   return true
 }
 
+// 当身が今、攻撃を取れる状態か
+function parrying(p) {
+  return p.st === 'atk' && p.mv.kind === 'parry' && p.t >= p.mv.startup && p.t < p.mv.startup + p.mv.active
+}
+
+function dealDamage(G, d, amt) {
+  d.hp = Math.max(G.training ? 1 : 0, d.hp - amt)
+  if (d.hp === 0) koStart(G)
+}
+
+function knockDown(G, d, dir, vy = 4) {
+  d.st = 'airhit'; d.t = 0; d.mv = null; d.helpless = false
+  d.vy = d.hp === 0 ? 5 : vy; d.vx = dir * 2; d.y = Math.max(d.y, .01)
+}
+
 function checkHits(G) {
-  const hits = []
+  const hits = [], parries = []
   for (const a of G.p) {
     const d = G.p[1 - a.idx], hb = hitBox(a)
     if (!hb) continue
     const hurt = hurtBoxes(d).find(h => overlap(hb, h))
-    if (hurt) hits.push({ a, d, hb, hurt, m: a.mv, at: a.t })
+    if (!hurt) continue
+    if (parrying(d) && d.mv.catches.includes(a.mv.guard)) parries.push({ a, d, hb, hurt })
+    else hits.push({ a, d, hb, hurt, m: a.mv, at: a.t })
   }
+  for (const h of parries) parrySuccess(G, h)
   for (const h of hits) applyHit(G, h)
+  return hits.length + parries.length > 0
+}
+
+// 当身成功：相手はその場で固まり、シェンは斬り返しに入る
+function parrySuccess(G, { a, d, hb, hurt }) {
+  a.hitDone = true
+  const x = (Math.max(hb[0], hurt[0]) + Math.min(hb[2], hurt[2])) / 2
+  const y = (Math.max(hb[1], hurt[1]) + Math.min(hb[3], hurt[3])) / 2
+  a.st = 'parried'; a.t = 0; a.mv = null; a.vx = 0; a.vy = 0; a.pushT = 0
+  const counter = d.mv.counter
+  startMove(G, d, counter, a)
+  G.stop = SIM.STOP_PARRY
+  G.ev.push({ k: 'parry', x, y, p: d.idx })
+}
+
+function counterHit(G, p, o, m) {
+  const dir = Math.sign(o.x - p.x) || p.face
+  dealDamage(G, o, m.dmg * 10)
+  knockDown(G, o, dir)
+  G.stop = SIM.STOP_HIT
+  G.ev.push({ k: 'hit', x: (p.x + o.x) / 2, y: o.y + 70, p: o.idx, dmg: m.dmg })
 }
 
 // 相打ちでも両方当たるよう、技は当たった時点のものを使う
@@ -265,29 +409,99 @@ function applyHit(G, { a, d, hb, hurt, m, at }) {
   const blocked = canGuard(d, a, m.guard)
   const dir = Math.sign(d.x - a.x) || a.face
   a.hitDone = true
-  d.hp = Math.max(G.training ? 1 : 0, d.hp - (blocked ? m.dmg : m.dmg * 10))
   G.stop = blocked ? SIM.STOP_BLOCK : SIM.STOP_HIT
   const fx = (Math.max(hb[0], hurt[0]) + Math.min(hb[2], hurt[2])) / 2
   const fy = (Math.max(hb[1], hurt[1]) + Math.min(hb[3], hurt[3])) / 2
   G.ev.push({ k: blocked ? 'block' : 'hit', x: fx, y: fy, p: d.idx, dmg: m.dmg })
-  if (!blocked && (isAir(d) || d.st === 'prejump' || d.hp === 0)) {
-    // 空中で食らったら（または KO なら）ダウン
-    d.st = 'airhit'; d.t = 0; d.mv = null
-    d.vy = d.hp === 0 ? 5 : 4; d.vx = dir * 2; d.y = Math.max(d.y, .01)
-    if (d.hp === 0) koStart(G)
-    return
-  }
+  const wasAir = isAir(d) || d.st === 'prejump'
+  const low = blocked ? !!d.inp.d : canAct(d) ? d.st === 'crouch' : d.st === 'hit' ? d.low : d.st === 'atk' ? !!d.mv.crouching : false
+  dealDamage(G, d, blocked ? m.dmg : m.dmg * 10)
+  if (!blocked && (wasAir || d.hp === 0 || m.down)) { knockDown(G, d, dir); return }
+  if (d.hp === 0) { knockDown(G, d, dir); return }
   // 空中技は、攻撃した側が着地して動けるまでのフレームを先に数える。コンボにならないように
   const remain = m.air ? airRemain(a, m) : m.total - at
   d.stun = remain + (blocked ? m.onBlock : m.onHit)
-  d.low = blocked ? !!d.inp.d : canAct(d) ? d.st === 'crouch' : d.st === 'hit' ? d.low : d.st === 'atk' ? !!d.mv.crouching : false
+  d.low = low
   d.st = blocked ? 'block' : 'hit'; d.t = 0; d.mv = null; d.vx = 0
   d.pushV = dir * (blocked ? SIM.PUSH_BLOCK : SIM.PUSH_HIT) / SIM.PUSH_T; d.pushT = SIM.PUSH_T
   d.pushFrom = a.idx
-  if (d.hp === 0) { d.st = 'airhit'; d.vy = 5; d.vx = dir * 2; d.y = .01; koStart(G) }
 }
 
+// ---- つかみと投げ ----
+function throwable(o) {
+  if (!onGround(o) || o.y > 0) return false
+  if (['hit', 'block', 'down', 'airhit', 'parried', 'thrown', 'win'].includes(o.st)) return false
+  if (o.wakeT <= SIM.WAKE_GUARD) return false
+  if (o.st === 'atk' && o.mv.kind === 'throw') return false
+  return true
+}
 
+function checkThrows(G) {
+  const tries = []
+  for (const a of G.p) {
+    if (a.st !== 'atk' || a.mv.kind !== 'grab' || a.hitDone) continue
+    const m = a.mv
+    if (a.t < m.startup || a.t >= m.startup + m.active) continue
+    const o = G.p[1 - a.idx]
+    if (throwable(o) && Math.abs(o.x - a.x) <= m.range) tries.push(a)
+  }
+  if (tries.length === 2) {
+    // 同時につかんだら、両方はじかれる
+    for (const a of tries) techSplit(G, a, G.p[1 - a.idx])
+    return
+  }
+  for (const a of tries) startThrow(G, a, G.p[1 - a.idx])
+}
+
+function startThrow(G, a, d) {
+  a.hitDone = true
+  if (d.x !== a.x) a.face = d.x > a.x ? 1 : -1
+  startMove(G, a, a.mv.throw)
+  // 壁に向かって投げるときは、投げ終わりの相手が画面に収まるよう、投げる側を下げる
+  const m = a.mv, far = Math.max(...m.victim.map(v => v.at[0] - m.anchor[0])) + 40
+  const lo = SIM.WALL, hi = SIM.STAGE - SIM.WALL
+  if (a.face > 0 && a.x + far > hi) a.x = Math.max(lo, hi - far)
+  if (a.face < 0 && a.x - far < lo) a.x = Math.min(hi, lo + far)
+  d.st = 'thrown'; d.t = 0; d.mv = null; d.vx = d.vy = 0; d.thrownBy = a.idx; d.pushT = 0
+  placeVictim(a, d, 0)
+  G.ev.push({ k: 'grab', p: d.idx })
+}
+
+function techSplit(G, a, d) {
+  for (const [p, s] of [[a, -1], [d, 1]]) {
+    const dir = Math.sign(d.x - a.x) || a.face
+    p.st = 'block'; p.t = 0; p.mv = null; p.stun = SIM.TECH_STUN; p.low = false
+    p.pushV = s * dir * 30 / SIM.PUSH_T; p.pushT = SIM.PUSH_T; p.pushFrom = -1
+    p.x = p.px = p.x
+  }
+  G.ev.push({ k: 'tech', x: (a.x + d.x) / 2, y: 70 })
+}
+
+// 投げの各コマで、相手をどこに・どの絵で描くか（絵のメモ victim から）
+function placeVictim(a, d, cell) {
+  const m = a.c.moves.throw, v = m.victim[Math.min(cell, m.victim.length - 1)]
+  d.x = Math.max(SIM.WALL, Math.min(SIM.STAGE - SIM.WALL, a.x + a.face * (v.at[0] - m.anchor[0])))
+  d.y = Math.max(0, m.anchor[1] - v.at[1])
+  d.thrownCell = v.frame
+  d.thrownFace = a.face * (v.flip ? -1 : 1)
+}
+
+function throwStep(G, a, d, m) {
+  if (d.st !== 'thrown' || d.thrownBy !== a.idx) return
+  // 投げ抜け：つかまれてから tech フレーム以内に攻撃+スキル
+  if (a.t <= m.tech && d.gbuf > 0) { techSplit(G, a, d); return }
+  let acc = 0, cell = 0
+  for (let i = 0; i < m.dur.length; i++) { if (a.t < acc + m.dur[i]) { cell = i; break } acc += m.dur[i]; cell = i }
+  placeVictim(a, d, cell)
+  const slamAt = m.dur.slice(0, m.slam).reduce((x, y) => x + y, 0)
+  if (a.t === slamAt) {
+    d.st = 'down'; d.t = 0; d.y = 0; d.face = -a.face; d.thrownBy = -1
+    dealDamage(G, d, m.dmg * 10)
+    G.stop = SIM.STOP_HIT
+    G.ev.push({ k: 'hit', x: d.x, y: 30, p: d.idx, dmg: m.dmg })
+    G.ev.push({ k: 'thud', p: d.idx })
+  }
+}
 
 function faceEachOther(G) {
   for (const p of G.p) {
@@ -315,11 +529,8 @@ function step(G, i1, i2) {
   G.p[0].inp = G.phase === 'fight' ? { ...i1 } : noInput()
   G.p[1].inp = G.phase === 'fight' ? { ...i2 } : noInput()
   if (G.phase === 'end') return
-  if (G.stop > 0) {
-    G.stop--
-    for (const p of G.p) if (p.inp.a && !p.prev.a) p.buf = SIM.BUF
-    return
-  }
+  for (const p of G.p) readButtons(p)
+  if (G.stop > 0) { G.stop--; return }
   G.pt++
   if (G.phase === 'intro') {
     for (const p of G.p) p.t++
@@ -331,7 +542,10 @@ function step(G, i1, i2) {
   for (const p of G.p) physics(G, p)
   separate(G)
   faceEachOther(G)
-  if (G.phase === 'fight') checkHits(G)
+  if (G.phase === 'fight') {
+    checkHits(G)
+    checkThrows(G)
+  }
 
   if (G.phase === 'fight') {
     if (G.training) {
@@ -349,7 +563,7 @@ function koPhase(G) {
   const w = G.koBy === 'time' ? roundWinner(G) : (G.p[0].hp === 0 && G.p[1].hp === 0 ? -1 : G.p[0].hp === 0 ? 1 : 0)
   if (G.pt === 70 && w >= 0) {
     const p = G.p[w]
-    if (!isAir(p)) { p.st = 'win'; p.t = 0; p.mv = null; p.vx = 0 }
+    if (!isAir(p) && p.st !== 'thrown') { p.st = 'win'; p.t = 0; p.mv = null; p.vx = 0 }
   }
   if (G.pt === 70 && w >= 0 && G.p[w].st !== 'win') G.pt--
   if (G.pt >= SIM.KO_TIME) {

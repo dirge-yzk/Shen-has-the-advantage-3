@@ -102,6 +102,7 @@ function runTests() {
     }
   }
   out.antiAir = antiAirTable()
+  skillTests(check)
   // 空中で食らうとダウン
   {
     const G = testGame(); place(G, 300, 345)
@@ -133,7 +134,7 @@ function runTests() {
   }
   // CPU 同士で何試合も回す
   {
-    const S = { matches: 0, wins: [0, 0, 0], rounds: 0, timeups: 0, frames: 0, bad: 0, maxRound: 0, hits: {}, blocks: {}, stuck: 0 }
+    const S = { matches: 0, wins: [0, 0, 0], rounds: 0, timeups: 0, frames: 0, bad: 0, maxRound: 0, hits: {}, blocks: {}, ev: {}, stuck: 0 }
     for (let s = 1; s <= 60; s++) {
       const r = cpuMatch(s * 7919)
       S.matches++; S.wins[r.result < 0 ? 2 : r.result]++; S.rounds += r.rounds; S.timeups += r.timeups; S.frames += r.frames
@@ -142,7 +143,9 @@ function runTests() {
       if (!r.ended) S.stuck++
       for (const k in r.hits) S.hits[k] = (S.hits[k] || 0) + r.hits[k]
       for (const k in r.blocks) S.blocks[k] = (S.blocks[k] || 0) + r.blocks[k]
+      for (const k in r.ev) S.ev[k] = (S.ev[k] || 0) + r.ev[k]
     }
+    const used = ['parry', 'grab', 'tech', 'dash'].every(k => S.ev[k] > 0) && S.hits.dashSlash > 0 && S.hits.parryHighCounter + (S.hits.parryLowCounter || 0) > 0
     S.avgRoundSec = +(S.frames / S.rounds / 60).toFixed(1)
     check('cpu soak', S.bad === 0 && S.stuck === 0 && S.maxRound <= SIM.INTRO + SIM.ROUND + SIM.KO_TIME + 400, S)
   }
@@ -152,20 +155,29 @@ function runTests() {
 function cpuMatch(seed, lv1 = 'normal', lv2 = 'normal') {
   const G = newGame({ seed })
   const c1 = makeCpu(seed * 3 + 1, lv1), c2 = makeCpu(seed * 5 + 2, lv2)
-  const r = { hits: {}, blocks: {}, rounds: 0, timeups: 0, bad: false, ended: false, maxRound: 0 }
+  const r = { hits: {}, blocks: {}, ev: {}, rounds: 0, timeups: 0, bad: false, ended: false, maxRound: 0 }
+  const same = [0, 0], lastSt = ['', '']
   let roundStart = 0, round = 1
   const limit = 60 * 60 * 12
   for (let f = 0; f < limit; f++) {
     const i1 = cpuInput(G, 0, c1), i2 = cpuInput(G, 1, c2)
     step(G, i1, i2)
     for (const e of G.ev) {
+      r.ev[e.k] = (r.ev[e.k] || 0) + 1
       if (e.k === 'hit' || e.k === 'block') {
         const a = G.p[1 - e.p], id = a.mv ? a.mv.id : (a.landMv ? a.landMv.id : '?')
         const t = e.k === 'hit' ? r.hits : r.blocks; t[id] = (t[id] || 0) + 1
       }
     }
     G.ev.length = 0
-    for (const p of G.p) if (!isFinite(p.x) || !isFinite(p.y) || p.hp < 0) r.bad = true
+    for (const p of G.p) {
+      if (!isFinite(p.x) || !isFinite(p.y) || p.hp < 0) r.bad = true
+      // 同じ状態のまま動けなくなっていないか
+      const k = p.st + (p.mv ? p.mv.id : '')
+      same[p.idx] = k === lastSt[p.idx] && !['idle', 'walk', 'crouch', 'down', 'win'].includes(p.st) && G.phase === 'fight' ? same[p.idx] + 1 : 0
+      lastSt[p.idx] = k
+      if (same[p.idx] > 400) { r.bad = true; r.badSt = k }
+    }
     if (G.koBy === 'time' && G.pt === 1) r.timeups++
     if (G.round !== round || G.phase === 'end') {
       r.rounds++; r.maxRound = Math.max(r.maxRound, f - roundStart); roundStart = f; round = G.round
@@ -175,3 +187,187 @@ function cpuMatch(seed, lv1 = 'normal', lv2 = 'normal') {
   r.result = G.result; r.frames = G.f; r.hash = hashGame(G)
   return r
 }
+
+// ---- スキルの試験 ----
+// P1（左、右向き）と P2（右、左向き）。入力は関数でフレームごとに返す
+function runSim(G, n, f1, f2, stopIf) {
+  const ev = []
+  for (let f = 0; f < n; f++) {
+    step(G, f1(f, G) || {}, f2(f, G) || {})
+    for (const e of G.ev) ev.push({ ...e, f })
+    G.ev.length = 0
+    if (stopIf && stopIf(G, ev)) break
+  }
+  return ev
+}
+// P2 の技の入力（P2 は左向き：前 = 左、後ろ = 右）
+const P2MOVE = { slash: {}, thrust: { l: 1 }, antiAir: { r: 1 }, lowSlash: { d: 1 } }
+
+function skillTests(check) {
+  const M = CHARS.shen.moves
+  // 1. 当身：6つの通常技に対して、取れるか取れないか。斬り返しは当たってダウン
+  const parryCase = (parry, move) => {
+    const air = move === 'airSlash' || move === 'dive'
+    for (let pf = 0; pf < (air ? 40 : 1); pf++) for (const dist of air ? [110, 140, 170] : [move === 'antiAir' ? 45 : 100]) {
+      const G = testGame(); place(G, 300, 300 + dist)
+      const pIn = parry === 'parryLow' ? { s: 1, d: 1 } : { s: 1 }
+      const ev = runSim(G, 160,
+        f => (f === (air ? pf : 4) ? pIn : parry === 'parryLow' && f > (air ? pf : 4) && f < (air ? pf : 4) + 30 ? { d: 1 } : {}),
+        f => air ? { u: f < 3 ? 1 : 0, l: f < 8 ? 1 : 0, a: f === 14 ? 1 : 0, d: move === 'dive' && f >= 14 ? 1 : 0 } : { ...P2MOVE[move], a: f === 1 ? 1 : 0 })
+      const parried = ev.some(e => e.k === 'parry'), hitP2 = ev.some(e => e.k === 'hit' && e.p === 1), hitP1 = ev.some(e => e.k === 'hit' && e.p === 0)
+      if (parried || hitP1) return { parried, countered: parried && hitP2 && G.p[1].hp === SIM.HP - M[M[parry].counter].dmg * 10, down: ['airhit', 'down', 'idle'].includes(G.p[1].st), hitP1 }
+    }
+    return { parried: false, hitP1: false }
+  }
+  for (const parry of ['parryHigh', 'parryLow']) for (const move of ['slash', 'thrust', 'antiAir', 'lowSlash', 'airSlash', 'dive']) {
+    const r = parryCase(parry, move)
+    const want = M[parry].catches.includes(M[move].guard)
+    check(`${parry} vs ${move}`, want ? r.parried && r.countered : !r.parried && r.hitP1, { want: want ? 'parry' : 'hit', ...r })
+  }
+  // 斬り返しは、N 攻撃の先端で取っても届く
+  {
+    const G = testGame(); place(G, 300, 468)
+    const ev = runSim(G, 120, f => (f === 4 ? { s: 1 } : {}), f => ({ a: f === 1 ? 1 : 0 }))
+    check('counter reaches from tip range', ev.some(e => e.k === 'parry') && ev.some(e => e.k === 'hit' && e.p === 1), { dist: 168 })
+  }
+  // 2. 当身は投げに負ける
+  {
+    const G = testGame(); place(G, 300, 360)
+    const ev = runSim(G, 60, f => (f === 0 ? { s: 1 } : {}), f => (f === 4 ? { a: 1, s: 1 } : {}))
+    check('parry loses to grab', ev.some(e => e.k === 'grab' && e.p === 0), {})
+  }
+  // 3. 空振りした当身は、見てから（15 フレーム後に）歩いて投げられる
+  {
+    const G = testGame(); place(G, 300, 420)
+    let thrown = false
+    runSim(G, 90, f => (f === 0 ? { s: 1 } : {}), (f, G) => {
+      if (f < 15) return {}
+      if (Math.abs(G.p[1].x - G.p[0].x) > 75) return { l: 1 }
+      return { a: 1, s: 1 }
+    }, (G, ev) => (thrown = ev.some(e => e.k === 'grab' && e.p === 0)))
+    check('whiffed parry is punishable by throw', thrown, { dist: 120 })
+  }
+  // 4. 攻撃+スキル：3 フレーム以内ならつかみ、4 フレーム離れたらつかみではない
+  for (const first of ['a', 's']) for (const gap of [0, 1, 2, 3, 4]) {
+    const G = testGame(); place(G, 300, 450)
+    const other = first === 'a' ? 's' : 'a'
+    let grabbed = false
+    runSim(G, 30, f => ({ [first]: f === 1 ? 1 : 0, [other]: f === 1 + gap ? 1 : 0, ...(gap === 0 && f === 1 ? { a: 1, s: 1 } : {}) }), () => ({}),
+      G => (grabbed = grabbed || (G.p[0].st === 'atk' && G.p[0].mv.kind === 'grab')) && false)
+    check(`A+S ${first} first, gap ${gap}`, grabbed === gap <= SIM.GRAB_WIN, { grabbed })
+  }
+  // 5. 投げ抜け：5 フレーム目までなら抜ける、6 フレーム目は投げられる
+  for (const k of [1, 5, 6]) {
+    const G = testGame(); place(G, 300, 360)
+    let gf = -1
+    const ev = runSim(G, 90, (f, G) => (gf >= 0 && f === gf + k ? { a: 1, s: 1 } : {}), f => (f === 2 ? { a: 1, s: 1 } : {}),
+      (G, ev) => { if (gf < 0 && ev.some(e => e.k === 'grab')) gf = ev.find(e => e.k === 'grab').f; return false })
+    const teched = ev.some(e => e.k === 'tech')
+    check(`throw tech at ${k}F`, teched === (k <= M.throw.tech) && (teched ? G.p[0].hp === SIM.HP : G.p[0].hp === SIM.HP - M.throw.dmg * 10), { teched, hp: G.p[0].hp })
+  }
+  // 6. ガードさせた直後の投げ：守る側が最速の技で暴れれば打撃が勝ち、ガードを続ければ投げが通る
+  for (const def of ['mash', 'guard']) {
+    const G = testGame(); place(G, 300, 345)
+    let grabbed = false, hitByStrike = false
+    const ev = runSim(G, 120, (f, G) => {
+      if (f === 1) return { a: 1 }
+      if (f > 1 && canAct(G.p[0]) && !grabbed) { grabbed = true; return { a: 1, s: 1 } }
+      return {}
+    }, (f, G) => {
+      if (def === 'guard') return { r: 1, d: 1 } // しゃがみガードを続ける（後ろに歩かない）
+      return { r: 1, a: G.p[1].st === 'block' && G.p[1].stun <= 2 ? 1 : 0 } // 最速の対空（後ろ+攻撃）で暴れる
+    })
+    hitByStrike = ev.some(e => e.k === 'hit' && e.p === 0)
+    const thrown = ev.some(e => e.k === 'grab' && e.p === 1)
+    check(`after blocked slash, defender ${def}`, def === 'mash' ? hitByStrike && !thrown : thrown, { thrown, hitByStrike })
+  }
+  // 7. ダッシュは相手をすり抜ける
+  {
+    const G = testGame(); place(G, 300, 400)
+    runSim(G, 40, f => (f === 0 ? { r: 1, s: 1 } : {}), () => ({}))
+    check('dash passes through', G.p[0].x > G.p[1].x, { x1: Math.round(G.p[0].x), x2: Math.round(G.p[1].x) })
+  }
+  // 8. ダッシュ斬り：通り抜ける前は表（右を押せばガード）、通り抜けた後は裏（右ではガードできない）
+  for (const [when, want] of [[4, 'block'], [19, 'hit']]) {
+    const G = testGame(); place(G, 300, 440)
+    const ev = runSim(G, 60, f => (f === 0 ? { r: 1, s: 1 } : f === when ? { a: 1 } : {}), () => ({ r: 1 }))
+    const got = ev.find(e => (e.k === 'hit' || e.k === 'block') && e.p === 1)
+    check(`dash slash at ${when}F is ${want}`, got && got.k === want, { got: got && got.k, crossed: G.p[0].x > G.p[1].x })
+  }
+  // 9. ダッシュ中は打撃が当たり、投げられる
+  {
+    let hit = false, thrown = false
+    for (let pf = 0; pf < 20 && !hit; pf++) {
+      const G = testGame(); place(G, 200, 470)
+      const ev = runSim(G, 60, f => (f === 0 ? { r: 1, s: 1 } : {}), f => ({ a: f === pf ? 1 : 0 }))
+      hit = ev.some(e => e.k === 'hit' && e.p === 0)
+    }
+    for (let pf = 0; pf < 20 && !thrown; pf++) {
+      const G = testGame(); place(G, 200, 470)
+      const ev = runSim(G, 60, f => (f === 0 ? { r: 1, s: 1 } : {}), f => (f === pf ? { a: 1, s: 1 } : {}))
+      thrown = ev.some(e => e.k === 'grab' && e.p === 0)
+    }
+    check('dash is hittable and throwable', hit && thrown, { hit, thrown })
+  }
+  // 10. 画面端の相手へダッシュしても、相手の手前で止まる
+  {
+    const G = testGame(); place(G, 500, SIM.STAGE - SIM.WALL)
+    runSim(G, 50, f => (f === 0 ? { r: 1, s: 1 } : {}), () => ({}))
+    const gap = G.p[1].x - G.p[0].x
+    check('dash into cornered opponent', gap >= 2 * CHARS.shen.push.w - 1, { gap: Math.round(gap) })
+  }
+  // 11. 空中ダッシュは1回のジャンプで1回。着地で戻る
+  {
+    const G = testGame(); place(G, 200, 600)
+    const ev = runSim(G, 140, f => ({ u: f < 3 || (f >= 70 && f < 73) ? 1 : 0, s: f === 12 || f === 34 || f === 84 ? 1 : 0 }), () => ({}))
+    const dashes = ev.filter(e => e.k === 'dash' && e.p === 0).map(e => e.f)
+    check('air dash once per jump', dashes.length === 2 && dashes[0] < 20 && dashes[1] > 80, { dashes })
+  }
+  // 12. 空中当身は対空を取って、追いかけて斬る
+  {
+    let ok = false, info = {}
+    for (let aa = 10; aa < 40 && !ok; aa++) for (const dist of [140, 170, 200]) {
+      const G = testGame(); place(G, 300, 300 + dist)
+      const ev = runSim(G, 140, f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, s: f === 10 || f === 16 ? 1 : 0 }), f => ({ r: 1, a: f === aa ? 1 : 0 }))
+      if (ev.some(e => e.k === 'parry' && e.p === 0) && ev.some(e => e.k === 'hit' && e.p === 1)) { ok = true; info = { aa, dist }; break }
+    }
+    check('air parry catches anti-air', ok, info)
+  }
+  // 13. 投げの位置：壁際でも相手が画面の外に出ない
+  for (const [x1, x2] of [[300, 360], [SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL], [SIM.WALL + 60, SIM.WALL]]) {
+    const G = testGame(); place(G, x1, x2)
+    if (x2 < x1) { G.p[0].face = -1; G.p[1].face = 1 }
+    let maxOut = 0
+    runSim(G, 80, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), G => { for (const p of G.p) maxOut = Math.max(maxOut, SIM.WALL - p.x, p.x - (SIM.STAGE - SIM.WALL)); return false })
+    check(`throw stays in stage (${x1}->${x2})`, maxOut <= 0 && G.p[1].hp === SIM.HP - M.throw.dmg * 10, { maxOut, hp: G.p[1].hp })
+  }
+}
+
+// ---- 確認用の場面（?shot=scenes）----
+function sceneAfter(setup, f1, f2, until, extra = 0) {
+  const G = testGame(); setup(G)
+  let left = -1
+  for (let f = 0; f < 300; f++) {
+    step(G, f1(f, G) || {}, f2(f, G) || {})
+    const hit = G.ev.some(until); G.ev.length = 0
+    if (hit && left < 0) left = extra
+    if (left >= 0 && left-- === 0) break
+  }
+  return G
+}
+const SCENES = [
+  ['当身が取った瞬間', () => sceneAfter(G => place(G, 330, 450), f => (f === 4 ? { s: 1 } : {}), f => ({ a: f === 1 ? 1 : 0 }), e => e.k === 'parry', 0)],
+  ['斬り返しが当たる', () => sceneAfter(G => place(G, 330, 450), f => (f === 4 ? { s: 1 } : {}), f => ({ a: f === 1 ? 1 : 0 }), e => e.k === 'hit', 0)],
+  ...[0, 1, 2, 3].map(c => [`投げ ${c + 1}コマ目`, () => sceneAfter(G => place(G, 330, 390), f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), e => e.k === 'grab', [0, 9, 19, 30][c])]),
+  ['壁際で投げ（右向き）', () => sceneAfter(G => place(G, SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL), f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), e => e.k === 'grab', 19)],
+  ['左向きで投げ（2P が投げる）', () => sceneAfter(G => place(G, 330, 390), () => ({}), f => (f === 1 ? { a: 1, s: 1 } : {}), e => e.k === 'grab', 9)],
+  ['ダッシュですり抜ける', () => sceneAfter(G => place(G, 300, 420), f => (f === 0 ? { r: 1, s: 1 } : {}), () => ({}), e => e.k === 'dash', 9)],
+  ['通り抜けてから斬る（裏）', () => sceneAfter(G => place(G, 300, 440), f => (f === 0 ? { r: 1, s: 1 } : f === 19 ? { a: 1 } : {}), () => ({ r: 1 }), e => e.k === 'hit', 0)],
+  ['空中ダッシュ', () => sceneAfter(G => place(G, 260, 520), f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, s: f === 10 ? 1 : 0 }), () => ({}), e => e.k === 'dash', 8)],
+  ['空中当身が対空を取る', () => {
+    for (let aa = 10; aa < 40; aa++) for (const dist of [140, 170, 200]) {
+      const G = sceneAfter(G => place(G, 300, 300 + dist), f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, s: f === 10 || f === 16 ? 1 : 0 }), f => ({ r: 1, a: f === aa ? 1 : 0 }), e => e.k === 'hit' && e.p === 1, 0)
+      if (G.p[1].st === 'airhit') return G
+    }
+  }],
+]

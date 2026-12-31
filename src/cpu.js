@@ -1,13 +1,13 @@
 // CPU。相手の様子は少し遅れて見る（反応の遅れ）。乱数は自分の種から作るので、結果は毎回同じ。
 
 const CPU_LEVEL = {
-  easy: { delay: 18, guard: .45, read: .5, aa: .25, poke: .05, jump: .008, punish: .3 },
-  normal: { delay: 13, guard: .7, read: .7, aa: .55, poke: .08, jump: .01, punish: .6 },
-  hard: { delay: 9, guard: .88, read: .85, aa: .8, poke: .1, jump: .012, punish: .85 },
+  easy: { delay: 18, guard: .45, read: .5, aa: .25, poke: .05, jump: .008, punish: .3, parry: .1, dash: .01, throw: .03, tech: .2, airDash: .015 },
+  normal: { delay: 13, guard: .7, read: .7, aa: .55, poke: .08, jump: .01, punish: .6, parry: .2, dash: .015, throw: .06, tech: .4, airDash: .03 },
+  hard: { delay: 9, guard: .88, read: .85, aa: .8, poke: .1, jump: .012, punish: .85, parry: .25, dash: .02, throw: .08, tech: .65, airDash: .04 },
 }
 
 function makeCpu(seed, level = 'normal') {
-  return { seed: seed | 0, k: CPU_LEVEL[level], hist: [], plan: null, until: 0, seen: null, guardAs: null }
+  return { seed: seed | 0, k: CPU_LEVEL[level], hist: [], plan: null, until: 0, seen: null, guardAs: null, dashAct: null, techTried: false }
 }
 
 function cpuRand(m) {
@@ -22,6 +22,8 @@ function snap(o) {
   return { st: o.st, t: o.t, x: o.x, y: o.y, vx: o.vx, mv: o.mv, face: o.face }
 }
 
+function reachOf(mv) { return mv && mv.box ? mv.box[2] : 0 }
+
 function cpuInput(G, idx, m) {
   const me = G.p[idx], foe = G.p[1 - idx], k = m.k
   m.hist.push(snap(foe))
@@ -33,19 +35,47 @@ function cpuInput(G, idx, m) {
   const hold = dir => { if (dir > 0) out.r = 1; else if (dir < 0) out.l = 1 }
   if (G.phase !== 'fight') return out
 
-  // 相手の攻撃が見えたら、一度だけガードするかを決める
-  const threat = o.st === 'atk' && o.mv && dist < reachOf(o.mv) + 40
+  // 投げられたら、投げ抜けを狙う
+  if (me.st === 'thrown') {
+    if (!m.techTried && me.t >= 1) { m.techTried = true; if (cpuRand(m) < k.tech) { out.a = 1; out.s = 1 } }
+    return out
+  }
+  m.techTried = false
+
+  // ダッシュ中の派生
+  if (me.st === 'atk' && me.mv.kind === 'dash' && m.dashAct) {
+    if (me.t === m.dashAct.at) {
+      if (m.dashAct.act === 'slash') out.a = 1
+      else if (m.dashAct.act === 'grab') { out.a = 1; out.s = 1 }
+      else if (m.dashAct.act === 'parry') out.s = 1
+      m.dashAct = null
+    }
+    return out
+  }
+  // 空中ダッシュ中の派生
+  if (me.st === 'atk' && me.mv.kind === 'airdash') {
+    if (me.t === 6 + (G.f % 7)) { if (dist < 110) out.a = 1; else if (cpuRand(m) < .3) out.s = 1 }
+    return out
+  }
+
+  // 相手の攻撃が見えたら、一度だけ守り方を決める
+  const threat = o.st === 'atk' && o.mv && o.mv.kind === 'strike' && dist < reachOf(o.mv) + 40
   const air = o.st === 'air' || (o.st === 'atk' && o.mv && o.mv.air)
   if (threat) {
     if (m.seen !== o.mv || m.seenEnd < G.f) {
       m.seen = o.mv; m.seenEnd = G.f + o.mv.total + 10
-      const g = cpuRand(m) < k.guard
       let as = null
-      if (g) {
+      if (cpuRand(m) < k.guard) {
         const right = o.mv.guard === 'crouch' ? 'low' : o.mv.guard === 'stand' ? 'high' : (cpuRand(m) < .5 ? 'low' : 'high')
         as = cpuRand(m) < k.read ? right : (right === 'low' ? 'high' : 'low')
+        if (canAct(me) && cpuRand(m) < k.parry) as = right === 'low' ? 'parryLow' : 'parryHigh'
       }
       m.guardAs = as
+    }
+    if (m.guardAs === 'parryHigh' || m.guardAs === 'parryLow') {
+      if (canAct(me)) { out.s = 1; if (m.guardAs === 'parryLow') out.d = 1 }
+      m.guardAs = null
+      return out
     }
     if (m.guardAs && (canAct(me) || me.st === 'block')) {
       hold(-toward)
@@ -61,18 +91,40 @@ function cpuInput(G, idx, m) {
   m.plan = null
 
   if (!canAct(me)) {
-    if (me.st === 'air' && dist < 110 && cpuRand(m) < .15) { out.a = 1; if (cpuRand(m) < .3) out.d = 1 }
+    if (me.st === 'air' && !me.helpless) {
+      if (!me.airDash && dist > 120 && cpuRand(m) < k.airDash) { out.s = 1; return out }
+      if (dist < 110 && cpuRand(m) < .15) { out.a = 1; if (cpuRand(m) < .3) out.d = 1 }
+    }
     return out
   }
 
-  // 相手が飛んで近づいてくるなら対空
+  // 相手が飛んで近づいてくるなら対空（ときどき空中の相手を当身で待つ）
   if (air && o.y > 15 && (dist < 70 || (dist < 120 && Math.sign(o.vx) === -toward))) {
     if (cpuRand(m) < k.aa / 8) { hold(-toward); out.a = 1; return out }
+    if (cpuRand(m) < k.parry / 10) { out.s = 1; return out }
+  }
+  // 当身の空振りは投げで返す
+  const parryWhiff = o.st === 'atk' && o.mv && o.mv.kind === 'parry' && !o.mv.air && o.t > o.mv.startup + 4
+  if (parryWhiff && cpuRand(m) < k.punish / 3) {
+    if (dist < 80) { out.a = 1; out.s = 1 } else { m.plan = (me, t) => (t > 0 ? { r: 1 } : { l: 1 }); m.until = G.f + 6; hold(toward) }
+    return out
   }
   // 相手の隙に反撃
-  const recovering = (o.st === 'atk' && o.mv && !o.mv.air && o.t > o.mv.startup + o.mv.active) || o.st === 'land'
+  const recovering = (o.st === 'atk' && o.mv && o.mv.kind === 'strike' && !o.mv.air && o.t > o.mv.startup + o.mv.active) || o.st === 'land'
   if (recovering && dist < 140 && cpuRand(m) < k.punish / 4) {
     out.a = 1; if (dist > 115) hold(toward); return out
+  }
+  // 近ければ投げ
+  if (dist < 80 && (o.st === 'idle' || o.st === 'walk' || o.st === 'crouch') && cpuRand(m) < k.throw) {
+    out.a = 1; out.s = 1; return out
+  }
+  // 中間距離からダッシュ。派生は、手前で斬る・通り抜けて斬る・つかむ・当身・何もしない
+  if (dist > 160 && dist < 300 && cpuRand(m) < k.dash) {
+    hold(toward); out.s = 1
+    const r = cpuRand(m)
+    const act = r < .5 ? 'slash' : r < .72 ? 'grab' : r < .82 ? 'parry' : 'none'
+    m.dashAct = { act, at: 4 + Math.floor(cpuRand(m) * 14) }
+    return out
   }
   // 間合いに入っていれば技を振る
   if (dist < 150 && cpuRand(m) < k.poke) {
@@ -87,9 +139,10 @@ function cpuInput(G, idx, m) {
     m.plan = (me, t) => ({ u: 1, ...(t > 0 ? { r: 1 } : { l: 1 }) }); m.until = G.f + 6
     return out
   }
-  // 間合いの近くでは、先にガードを固めることもある（見てからでは間に合わない技があるため）
+  // 間合いの近くでは、先にガードを固めるか、当身で待つ（見てからでは間に合わない技があるため）
   const r = cpuRand(m)
   if (dist < 175 && canAct(foe) && r < k.guard * .18) {
+    if (cpuRand(m) < k.parry * .6) { out.s = 1; if (cpuRand(m) < .35) out.d = 1; return out }
     const low = cpuRand(m) < .45
     m.plan = (me, t) => ({ ...(t > 0 ? { l: 1 } : { r: 1 }), d: low ? 1 : 0 })
     m.until = G.f + 8 + Math.floor(cpuRand(m) * 10)
@@ -106,5 +159,3 @@ function cpuInput(G, idx, m) {
   Object.assign(out, m.plan(me, toward))
   return out
 }
-
-function reachOf(mv) { return mv.box[2] }
