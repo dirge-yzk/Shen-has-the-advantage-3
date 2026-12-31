@@ -164,7 +164,7 @@ function shot(kind) {
     SCENES.forEach(([name, make], i) => {
       ctx.save(); ctx.translate((i % cols) * SIM.VIEW, Math.floor(i / cols) * 290)
       ctx.beginPath(); ctx.rect(0, 0, SIM.VIEW, 290); ctx.clip()
-      const g = make(); if (g) { FX.length = 0; drawGame(ctx, g, { boxes: Q.has('boxes') }) }
+      const g = make(); if (g) drawGame(ctx, g, { boxes: Q.has('boxes') })
       ctx.fillStyle = '#000'; ctx.fillRect(0, 270, SIM.VIEW, 20)
       txt(ctx, (i + 1) + '. ' + name, 6, 280, { size: 11 })
       ctx.restore()

@@ -73,7 +73,11 @@ function pose(p) {
     case 'land':
       if (p.landCell >= 0 && p.landMv) return [p.landMv.sheet, p.landCell]
       return [A.jump.sheet, 4]
-    case 'atk': return [p.mv.sheet, cellOfMove(p.mv, t)]
+    case 'atk': {
+      const m = p.mv
+      if (m.kind === 'dash' && p.dashDir < 0 && m.backSheet && SHEETS[m.backSheet]) return [m.backSheet, cellOfMove({ ...m, cells: m.backCells }, t)]
+      return [m.sheet, cellOfMove(m, t)]
+    }
     case 'hit':
       if (p.low) return [A.crouchHit.sheet, t < 6 ? 0 : 1]
       return [A.hit.sheet, t < 4 ? 0 : p.stun > 6 ? 1 : 2]
@@ -119,8 +123,19 @@ function drawFx(ctx, cam) {
         ctx.fillRect(Math.round(x + Math.cos(a) * r) - 1, Math.round(y + Math.sin(a) * r) - 1, 3, 3)
       }
       ctx.fillStyle = '#ffd15a'; const s = Math.round(10 * (1 - k)) + 2; ctx.fillRect(x - s / 2, y - s / 2, s, s)
-    } else if (f.k === 'parry' || f.k === 'tech') {
-      ctx.strokeStyle = f.k === 'parry' ? '#d9b8ff' : '#ffffff'; ctx.lineWidth = 3
+    } else if (f.k === 'dust') {
+      f.x += f.vx; f.y += f.vy
+      ctx.globalAlpha = .55 * (1 - k); ctx.fillStyle = '#e8c9a0'
+      ctx.beginPath(); ctx.arc(x, y, f.r + k * 6, 0, Math.PI * 2); ctx.fill()
+    } else if (f.k === 'parry') {
+      // バリアが光ってはじける
+      ctx.fillStyle = 'rgba(160,220,255,.5)'
+      ctx.beginPath(); ctx.ellipse(x, y, 10 + k * 30, 30 + k * 30, 0, 0, Math.PI * 2); ctx.fill()
+      ctx.strokeStyle = '#dff4ff'; ctx.lineWidth = 3
+      ctx.beginPath(); ctx.arc(x, y, 4 + k * 36, 0, Math.PI * 2); ctx.stroke()
+      ctx.fillStyle = '#fff'; ctx.fillRect(x - 12 - k * 24, y - 1, 24 + k * 48, 2)
+    } else if (f.k === 'tech') {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3
       ctx.beginPath(); ctx.arc(x, y, 4 + k * 30, 0, Math.PI * 2); ctx.stroke()
       ctx.fillStyle = '#fff'; ctx.fillRect(x - 12 - k * 20, y - 1, 24 + k * 40, 2)
     } else {
@@ -134,6 +149,91 @@ function drawFx(ctx, cam) {
 function camOf(G) {
   const mid = (G.p[0].x + G.p[1].x) / 2
   return Math.max(0, Math.min(SIM.STAGE - SIM.VIEW, mid - SIM.VIEW / 2))
+}
+
+// ---- ダッシュの残像と土ぼこり ----
+const TRAIL = [[], []]
+let trailF = -1, trailG = null
+function dashing(p) {
+  if (p.st !== 'atk') return false
+  const m = p.mv
+  if (m.kind === 'dash' || m.kind === 'airdash') return p.t >= m.moveFrom - 1 && p.t < m.moveTo + 2
+  return m.id === 'dashSlash' && p.t < 6
+}
+// 1フレームに1回、今の姿を残す（描く回数がフレームと合わなくてもよいように）
+function recordTrails(G) {
+  if (trailG !== G) { trailG = G; trailF = -1; TRAIL[0].length = TRAIL[1].length = 0 }
+  if (G.f === trailF) return
+  trailF = G.f
+  for (const p of G.p) {
+    const T = TRAIL[p.idx]
+    if (dashing(p)) {
+      const [key, cell, face] = pose(p)
+      T.push({ key, cell, face: face || p.face, x: p.x, y: p.y })
+      const m = p.mv
+      if (m.kind === 'dash' && G.stop === 0) {
+        const back = -p.face * p.dashDir
+        if (p.t === m.moveFrom) for (let i = 0; i < 4; i++) FX.push({ k: 'dust', x: p.x + back * (6 + i * 5), y: 2, vx: back * (.4 + i * .3), vy: .3 + i * .1, t: 0, life: 18 + i * 3, r: 3 + i })
+        else if (p.t % 3 === 0 && p.t < m.moveTo) FX.push({ k: 'dust', x: p.x + back * 10, y: 2, vx: back * .5, vy: .25, t: 0, life: 16, r: 3 })
+        if (p.t === m.moveTo) for (let i = 0; i < 3; i++) FX.push({ k: 'dust', x: p.x - back * (14 + i * 4), y: 2, vx: -back * (.5 + i * .3), vy: .35, t: 0, life: 18, r: 3 + i })
+      }
+    } else T.push(null)
+    if (T.length > 10) T.shift()
+  }
+}
+// 青い影の絵（残像用）。シートごとに1回だけ作る
+function ghostSheet(s) {
+  if (s.ghost) return s.ghost
+  const c = document.createElement('canvas'); c.width = s.img.width; c.height = s.img.height
+  const g = c.getContext('2d')
+  g.drawImage(s.img, 0, 0)
+  g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgb(110,170,255)'; g.fillRect(0, 0, c.width, c.height)
+  return (s.ghost = c)
+}
+function drawTrail(ctx, idx, cam) {
+  const T = TRAIL[idx]
+  for (let age = 8; age >= 2; age -= 2) {
+    const e = T[T.length - 1 - age]
+    if (!e) continue
+    const s = SHEETS[e.key]; if (!s) continue
+    const cell = Math.max(0, Math.min(e.cell, s.n - 1))
+    const sx = cell % s.cols * s.w, sy = Math.floor(cell / s.cols) * s.h
+    ctx.save(); ctx.globalAlpha = .5 - age * .05
+    ctx.translate(Math.round(e.x - cam), Math.round(SIM.FLOOR - e.y)); ctx.scale(e.face, 1)
+    ctx.drawImage(ghostSheet(s), sx, sy, s.w, s.h, -s.ax, -s.ay, s.w, s.h)
+    ctx.restore()
+  }
+}
+
+// ---- 当身の青いバリア ----
+function drawBarrier(ctx, p, cam, f) {
+  if (p.st !== 'atk' || p.mv.kind !== 'parry') return
+  const m = p.mv, end = m.startup + m.active
+  if (p.t >= end) return
+  const on = p.t >= m.startup
+  const H = m.id === 'parryLow' ? { cy: 32, ry: 36, rx: 30 } : m.air ? { cy: 64, ry: 56, rx: 34 } : { cy: 82, ry: 56, rx: 34 }
+  // 押し続けて上限が近いときは点滅させる
+  const left = (m.holdMax - m.active) - p.holdT
+  const blink = p.holdT > 0 && left < 12 && f % 4 < 2
+  const a = on ? (blink ? .45 : 1) : p.t / m.startup * .5
+  const x = Math.round(p.x - cam + p.face * 12), y = Math.round(SIM.FLOOR - p.y - H.cy)
+  ctx.save(); ctx.translate(x, y); ctx.scale(p.face, 1); ctx.globalAlpha = a
+  const g = ctx.createRadialGradient(-H.rx, 0, 2, -H.rx * .3, 0, H.ry)
+  g.addColorStop(0, 'rgba(90,170,255,.05)'); g.addColorStop(.55, 'rgba(60,140,255,.3)'); g.addColorStop(1, 'rgba(150,215,255,.75)')
+  ctx.fillStyle = g
+  ctx.beginPath(); ctx.ellipse(0, 0, H.rx, H.ry, 0, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill()
+  ctx.strokeStyle = 'rgba(80,170,255,.45)'; ctx.lineWidth = 6
+  ctx.beginPath(); ctx.ellipse(0, 0, H.rx, H.ry, 0, -Math.PI / 2, Math.PI / 2); ctx.stroke()
+  ctx.strokeStyle = 'rgba(210,240,255,1)'; ctx.lineWidth = 2
+  ctx.beginPath(); ctx.ellipse(0, 0, H.rx, H.ry, 0, -Math.PI / 2, Math.PI / 2); ctx.stroke()
+  // 表面を流れる光
+  ctx.fillStyle = 'rgba(220,245,255,.8)'
+  for (let i = 0; i < 3; i++) {
+    const k = ((f * 2 + i * 23) % (H.ry * 2)) - H.ry
+    const w = Math.round(H.rx * Math.sqrt(Math.max(0, 1 - (k / H.ry) ** 2)))
+    ctx.fillRect(Math.max(0, w - 7), Math.round(k), 5, 1)
+  }
+  ctx.restore()
 }
 
 function drawGame(ctx, G, opt = {}) {
@@ -150,12 +250,15 @@ function drawGame(ctx, G, opt = {}) {
     const w = Math.max(14, 30 - p.y / 6)
     ctx.beginPath(); ctx.ellipse(Math.round(p.x - cam), SIM.FLOOR + 1, w, 4, 0, 0, Math.PI * 2); ctx.fill()
   }
+  recordTrails(G)
   // 攻撃している側を手前に
   const order = [...G.p].sort((a, b) => (a.st === 'atk') - (b.st === 'atk'))
   for (const p of order) {
     const [key, cell, face] = pose(p)
     const alt = p.idx === 1 && G.p[0].ch === G.p[1].ch
+    drawTrail(ctx, p.idx, cam)
     drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y, face || p.face, alt)
+    drawBarrier(ctx, p, cam, G.f)
   }
   drawFx(ctx, cam)
   if (opt.boxes) drawBoxes(ctx, G, cam)

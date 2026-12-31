@@ -309,7 +309,7 @@ function skillTests(check) {
     check('dash passes through', G.p[0].x > G.p[1].x, { x1: Math.round(G.p[0].x), x2: Math.round(G.p[1].x) })
   }
   // 8. ダッシュ斬り：通り抜ける前は表（右を押せばガード）、通り抜けた後は裏（右ではガードできない）
-  for (const [when, want] of [[4, 'block'], [19, 'hit']]) {
+  for (const [when, want] of [[4, 'block'], [17, 'hit']]) {
     const G = testGame(); place(G, 300, 440)
     const ev = runSim(G, 60, f => (f === 0 ? { r: 1, s: 1 } : f === when ? { a: 1 } : {}), () => ({ r: 1 }))
     const got = ev.find(e => (e.k === 'hit' || e.k === 'block') && e.p === 1)
@@ -354,6 +354,54 @@ function skillTests(check) {
     }
     check('air parry catches anti-air', ok, info)
   }
+  // 14. 当身の長押し：押し続けると持続が延びる。上限を過ぎたら取れない
+  for (const [hold, atkAt, want] of [[1, 30, 'hit'], [50, 30, 'parry'], [120, 75, 'hit']]) {
+    const G = testGame(); place(G, 300, 400)
+    const ev = runSim(G, 140, f => ({ s: f < hold ? 1 : 0 }), f => ({ a: f === atkAt ? 1 : 0 }))
+    const got = ev.some(e => e.k === 'parry') ? 'parry' : ev.some(e => e.k === 'hit' && e.p === 0) ? 'hit' : 'none'
+    check(`parry hold ${hold}F, attack at ${atkAt}F -> ${want}`, got === want, { got })
+  }
+  // 15. 当身の間に左右を押すと、その向きのダッシュに移る
+  for (const [key, dir] of [['r', 1], ['l', -1]]) {
+    const G = testGame(); place(G, 300, 470)
+    let st = null
+    runSim(G, 30, f => ({ s: f === 0 ? 1 : 0, [key]: f >= 8 ? 1 : 0 }), () => ({}), G => {
+      if (!st && G.p[0].mv && G.p[0].mv.kind === 'dash') st = { dashDir: G.p[0].dashDir, t: G.f }
+      return false
+    })
+    check(`parry -> ${dir > 0 ? 'forward' : 'back'} dash`, st && st.dashDir === dir, st || {})
+  }
+  // 16. ダッシュのスキルを押したまま攻撃を押すとつかみ、離してから押すと斬り
+  for (const held of [true, false]) {
+    const G = testGame(); place(G, 300, 600)
+    const ids = new Set()
+    runSim(G, 30, f => ({ r: f < 2 ? 1 : 0, s: f === 0 || (held && f < 12) ? 1 : 0, a: f === 10 ? 1 : 0 }), () => ({}), G => { if (G.p[0].mv) ids.add(G.p[0].mv.id); return false })
+    const want = held ? 'grab' : 'dashSlash'
+    check(`dash, K ${held ? 'held' : 'released'} + J -> ${want}`, ids.has(want) && !ids.has(held ? 'dashSlash' : 'grab'), { ids: [...ids] })
+  }
+  // 17. 当身のスキルを押したまま攻撃を押すとつかみ
+  {
+    const G = testGame(); place(G, 300, 600)
+    const ids = new Set()
+    runSim(G, 30, f => ({ s: f < 14 ? 1 : 0, a: f === 10 ? 1 : 0 }), () => ({}), G => { if (G.p[0].mv) ids.add(G.p[0].mv.id); return false })
+    check('parry, K held + J -> grab', ids.has('grab'), { ids: [...ids] })
+  }
+  // 18. 地上ダッシュは約 200 ドット。空中ダッシュも同じくらい進む
+  {
+    const G = testGame(); place(G, 150, 560)
+    const x0 = G.p[0].x
+    runSim(G, 50, f => (f === 0 ? { r: 1, s: 1 } : {}), () => ({}))
+    const ground = Math.round(G.p[0].x - x0)
+    const H = testGame(); place(H, 150, 560)
+    let xs = null, xe = null
+    runSim(H, 80, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }), () => ({}), H => {
+      const p = H.p[0]
+      if (p.mv && p.mv.kind === 'airdash') { if (xs === null) xs = p.x; xe = p.x }
+      return false
+    })
+    const air = Math.round(xe - xs)
+    check('dash distances', ground >= 180 && ground <= 215 && Math.abs(air - ground) <= 25, { ground, air })
+  }
   // 13. 投げの位置：壁際でも相手が画面の外に出ない
   for (const [x1, x2] of [[300, 360], [SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL], [SIM.WALL + 60, SIM.WALL]]) {
     const G = testGame(); place(G, x1, x2)
@@ -365,14 +413,17 @@ function skillTests(check) {
 }
 
 // ---- 確認用の場面（?shot=scenes）----
-function sceneAfter(setup, f1, f2, until, extra = 0) {
+function sceneAfter(setup, f1, f2, until, extra = 0, stopAt = 0) {
   const G = testGame(); setup(G)
+  if (typeof FX !== 'undefined') FX.length = 0
   let left = -1
   for (let f = 0; f < 300; f++) {
     step(G, f1(f, G) || {}, f2(f, G) || {})
+    if (typeof recordTrails === 'function') recordTrails(G)
     const hit = G.ev.some(until); G.ev.length = 0
     if (hit && left < 0) left = extra
     if (left >= 0 && left-- === 0) break
+    if (stopAt && f + 1 >= stopAt) break
   }
   return G
 }
@@ -383,7 +434,11 @@ const SCENES = [
   ['壁際で投げ（右向き）', () => sceneAfter(G => place(G, SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL), f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), e => e.k === 'grab', 19)],
   ['左向きで投げ（2P が投げる）', () => sceneAfter(G => place(G, 330, 390), () => ({}), f => (f === 1 ? { a: 1, s: 1 } : {}), e => e.k === 'grab', 9)],
   ['ダッシュですり抜ける', () => sceneAfter(G => place(G, 300, 420), f => (f === 0 ? { r: 1, s: 1 } : {}), () => ({}), e => e.k === 'dash', 9)],
-  ['通り抜けてから斬る（裏）', () => sceneAfter(G => place(G, 300, 440), f => (f === 0 ? { r: 1, s: 1 } : f === 19 ? { a: 1 } : {}), () => ({ r: 1 }), e => e.k === 'hit', 0)],
+  ['通り抜けてから斬る（裏）', () => sceneAfter(G => place(G, 300, 440), f => (f === 0 ? { r: 1, s: 1 } : f === 17 ? { a: 1 } : {}), () => ({ r: 1 }), e => e.k === 'hit', 0)],
+  ['当身のバリア（押し続けている）', () => sceneAfter(G => place(G, 300, 470), f => ({ s: f < 40 ? 1 : 0 }), () => ({}), () => false, 0, 34)],
+  ['下段当身のバリア', () => sceneAfter(G => place(G, 300, 470), f => ({ s: f < 40 ? 1 : 0, d: 1 }), () => ({}), () => false, 0, 12)],
+  ['ダッシュの残像と土ぼこり', () => sceneAfter(G => place(G, 200, 560), f => (f === 0 ? { r: 1, s: 1 } : {}), () => ({}), () => false, 0, 12)],
+  ['後ろダッシュ', () => sceneAfter(G => place(G, 400, 560), f => (f === 0 ? { l: 1, s: 1 } : {}), () => ({}), () => false, 0, 12)],
   ['空中ダッシュ', () => sceneAfter(G => place(G, 260, 520), f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, s: f === 10 ? 1 : 0 }), () => ({}), e => e.k === 'dash', 8)],
   ['空中当身が対空を取る', () => {
     for (let aa = 10; aa < 40; aa++) for (const dist of [140, 170, 200]) {

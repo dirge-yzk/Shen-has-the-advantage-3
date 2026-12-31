@@ -75,7 +75,7 @@ function readButtons(p) {
 function startMove(G, p, id, o) {
   const m = p.c.moves[id]
   p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
-  p.buf = p.sbuf = p.gbuf = 0
+  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0
   if (!m.air) p.vx = 0
   if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
   if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
@@ -155,6 +155,8 @@ function runMove(G, p, o, R) {
   }
   switch (m.kind) {
     case 'strike':
+      // 振り向く技は、出るまでのあいだ相手の方を向き直す（重なった瞬間に押し出されても向きが合うように）
+      if (m.turn && t <= m.startup && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
       if (m.advance && t <= m.startup) p.vx = p.face * m.advance
       else if (!m.air) p.vx = 0
       if (m.dive && t === m.startup) { p.vx = p.face * m.dive.vx; p.vy = m.dive.vy }
@@ -162,10 +164,22 @@ function runMove(G, p, o, R) {
       if (m.air && !m.dive && !p.fromDash) airControl(p, R)
       if (!m.air && t >= m.total) endMove(p, R)
       break
-    case 'parry':
-      if (!m.air) { p.vx = 0; if (t >= m.total) endMove(p, R) }
-      else if (t >= m.startup + m.active) p.helpless = true
+    case 'parry': {
+      const end = m.startup + m.active
+      // スキルを押し続けると、持続の最後のフレームで止めて当身を続ける（上限 holdMax）
+      if (t === end && p.inp.s && p.holdT < m.holdMax - m.active) { p.t--; p.holdT++ }
+      if (!m.air && p.t < end) {
+        // 当身の間に左右を押すと、その向きのダッシュに移る
+        const I = p.inp, P = p.prev
+        const lp = !!I.l && !P.l, rp = !!I.r && !P.r
+        if (lp !== rp) { p.dashDir = (rp ? 1 : -1) * p.face; startMove(G, p, 'dash'); break }
+        // スキルを押したまま攻撃を押すと、つかみ
+        if (p.buf > 0 && I.s) { startMove(G, p, 'grab'); break }
+      }
+      if (!m.air) { p.vx = 0; if (p.t >= m.total) endMove(p, R) }
+      else if (p.t >= end) p.helpless = true
       break
+    }
     case 'counter': {
       // 間合いを詰めて、決まった時に必ず当てる
       const dx = o.x - p.x
@@ -191,7 +205,8 @@ function runMove(G, p, o, R) {
       const moving = t >= m.moveFrom && t < m.moveTo
       p.vx = moving ? p.dashDir * p.face * m.speed : 0
       if (moving) {
-        if (p.gbuf > 0) { startMove(G, p, 'grab'); break }
+        // スキルを押したまま攻撃を押すと、つかみ（攻撃+スキルになるため）
+        if (p.gbuf > 0 || (p.buf > 0 && p.inp.s)) { startMove(G, p, 'grab'); break }
         if (p.buf > 0) { startMove(G, p, 'dashSlash', o); break }
         if (p.sbuf > 0) { startMove(G, p, R.down ? 'parryLow' : 'parryHigh'); break }
       }

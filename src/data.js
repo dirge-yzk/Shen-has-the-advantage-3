@@ -4,6 +4,9 @@
 // guard: 'any' = 立ちでもしゃがみでも防げる（design.md の「中段」）
 //        'stand' = 立ちガードだけ（「上段」）  'crouch' = しゃがみガードだけ（「下段」）
 
+// 絵のコマ数（絵が描き直されてコマが増えたときに合わせるため）
+const nFrames = k => (typeof ASSETS !== 'undefined' && ASSETS.meta[k] && ASSETS.meta[k].frames) ? ASSETS.meta[k].frames.length : 0
+
 const CHARS = {
   shen: {
     name: 'シェン',
@@ -71,7 +74,7 @@ const CHARS = {
       // ---- スキル ----
       // 地上 N スキル：上半身の当身（中段・上段の物理を取る）
       parryHigh: {
-        kind: 'parry', sheet: 'shen/parry-high', cells: [0, 1, 2, 0], dur: [3, 8, 13, 18], hitCell: 1, activeLen: 21,
+        kind: 'parry', sheet: 'shen/parry-high', cells: [0, 1, 2, 0], dur: [3, 8, 13, 18], hitCell: 1, activeLen: 21, holdMax: 60,
         catches: ['any', 'stand'], counter: 'parryHighCounter', grabbable: true,
       },
       parryHighCounter: {
@@ -80,7 +83,7 @@ const CHARS = {
       },
       // 地上 下スキル：下段の当身
       parryLow: {
-        kind: 'parry', sheet: 'shen/parry-low', cells: [0, 1, 0], dur: [3, 21, 18], hitCell: 1,
+        kind: 'parry', sheet: 'shen/parry-low', cells: [0, 1, 0], dur: [3, 21, 18], hitCell: 1, holdMax: 60,
         catches: ['crouch'], counter: 'parryLowCounter', crouching: true, grabbable: true,
       },
       parryLowCounter: {
@@ -89,8 +92,10 @@ const CHARS = {
       },
       // 地上 前・後ろスキル：ダッシュ。体をすり抜ける
       dash: {
-        kind: 'dash', sheet: 'shen/dash', cells: [0, 1, 2, 1, 2, 1, 2, 0], dur: [3, 3, 3, 3, 3, 3, 3, 12],
-        moveFrom: 3, moveTo: 21, speed: 13.5, crouching: true, grabbable: true,
+        // 絵が4コマ（4コマ目が止まり）になったら、止まりのコマを使う。後ろへは back-dash の絵があれば使う
+        kind: 'dash', sheet: 'shen/dash', cells: nFrames('shen/dash') >= 4 ? [0, 1, 2, 1, 2, 3] : [0, 1, 2, 1, 2, 0], dur: [3, 4, 4, 4, 4, 12],
+        backSheet: 'shen/back-dash', backCells: [0, 1, 2, 1, 2, 3],
+        moveFrom: 3, moveTo: 19, speed: 12.5, crouching: true, grabbable: true,
       },
       // ダッシュ中に攻撃：その場で斬る。斬る時に相手の方を向く
       dashSlash: {
@@ -114,11 +119,11 @@ const CHARS = {
       // 空中スキル：空中ダッシュ（1回のジャンプで1回）
       airDash: {
         kind: 'airdash', air: true, sheet: 'shen/air-dash', cells: [0, 1], dur: [3, 14],
-        moveFrom: 3, moveTo: 17, speed: 7,
+        moveFrom: 3, moveTo: 17, speed: 14,
       },
       // 空中ダッシュ中にスキル：空中当身（物理をすべて取る）
       airParry: {
-        kind: 'parry', air: true, sheet: 'shen/air-parry', cells: [0, 1], dur: [3, 999], hitCell: 1, activeLen: 14,
+        kind: 'parry', air: true, sheet: 'shen/air-parry', cells: [0, 1], dur: [3, 999], hitCell: 1, activeLen: 14, holdMax: 40,
         catches: ['any', 'stand', 'crouch'], counter: 'airParryCounter',
       },
       airParryCounter: {
