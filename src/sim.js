@@ -218,8 +218,8 @@ function runMove(G, p, o, R) {
       p.vy = 0
       p.vx = moving ? p.dashDir * p.face * m.speed : 0
       if (moving) {
-        if (p.buf > 0) { const keep = p.vx; startMove(G, p, pickMove(true, R.fwd, R.back, R.down)); p.vx = keep * .6; p.fromDash = true; break }
-        if (p.sbuf > 0) { startMove(G, p, 'airParry'); p.vx *= .3; break }
+        if (p.buf > 0) { const keep = p.vx; startMove(G, p, pickMove(true, R.fwd, R.back, R.down)); p.vx = keep * .3; p.fromDash = true; break }
+        if (p.sbuf > 0) { startMove(G, p, 'airParry'); p.vx = 0; p.vy = 0; break } // 空中当身はその場で止まる
       }
       if (t >= m.moveTo) {
         p.st = 'air'; p.t = 0; p.mv = null; p.helpless = true
@@ -375,7 +375,7 @@ function parrying(p) {
 }
 
 function dealDamage(G, d, amt) {
-  if (G.phase !== 'fight') return // 時間切れのあとは体力を変えない
+  if (G.koBy === 'time') return // 時間切れのあとは体力を変えない（相打ちの KO は両方に当てる）
   d.hp = Math.max(G.training ? 1 : 0, d.hp - amt)
   if (d.hp === 0) koStart(G)
 }

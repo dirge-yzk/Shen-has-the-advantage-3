@@ -41,6 +41,8 @@ function cpuInput(G, idx, m) {
     return out
   }
   m.techTried = false
+  // 地上の当身の間は、方向を入れない（左右を押すとダッシュに移ってしまうため）
+  if (me.st === 'atk' && me.mv.kind === 'parry' && !me.mv.air) return out
 
   // ダッシュ中の派生
   if (me.st === 'atk' && me.mv.kind === 'dash' && m.dashAct) {

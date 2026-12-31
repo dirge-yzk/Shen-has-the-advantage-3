@@ -402,6 +402,24 @@ function skillTests(check) {
     const air = Math.round(xe - xs)
     check('dash distances', ground >= 180 && ground <= 215 && Math.abs(air - ground) <= 25, { ground, air })
   }
+  // 19. 同じフレームの相打ちで両方倒れたら、両方に1本
+  {
+    const G = testGame(); place(G, 300, 400); G.training = false
+    G.p[0].hp = G.p[1].hp = 30
+    runSim(G, SIM.KO_TIME + 40, f => ({ a: f === 1 ? 1 : 0 }), f => ({ a: f === 1 ? 1 : 0 }))
+    check('lethal trade is a double KO', G.wins[0] === 1 && G.wins[1] === 1, { wins: G.wins, hp: G.p.map(p => p.hp) })
+  }
+  // 20. 空中ダッシュから空中当身を出すと、その場で止まる（横に流れない）
+  {
+    const G = testGame(); place(G, 150, 560)
+    let x0 = null, x1 = null
+    runSim(G, 60, f => ({ u: f < 3 ? 1 : 0, s: f === 10 || f === 18 ? 1 : 0 }), () => ({}), G => {
+      const p = G.p[0]
+      if (p.mv && p.mv.id === 'airParry') { if (x0 === null) x0 = p.x; x1 = p.x }
+      return false
+    })
+    check('air parry stops in place', x0 !== null && Math.abs(x1 - x0) < 1, { drift: x0 === null ? null : Math.round(x1 - x0) })
+  }
   // 13. 投げの位置：壁際でも相手が画面の外に出ない
   for (const [x1, x2] of [[300, 360], [SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL], [SIM.WALL + 60, SIM.WALL]]) {
     const G = testGame(); place(G, x1, x2)
