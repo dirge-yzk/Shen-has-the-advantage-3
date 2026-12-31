@@ -263,23 +263,44 @@ function skillTests(check) {
     const ev = runSim(G, 90, (f, G) => (gf >= 0 && f === gf + k ? { a: 1, s: 1 } : {}), f => (f === 2 ? { a: 1, s: 1 } : {}),
       (G, ev) => { if (gf < 0 && ev.some(e => e.k === 'grab')) gf = ev.find(e => e.k === 'grab').f; return false })
     const teched = ev.some(e => e.k === 'tech')
-    check(`throw tech at ${k}F`, teched === (k <= M.throw.tech) && (teched ? G.p[0].hp === SIM.HP : G.p[0].hp === SIM.HP - M.throw.dmg * 10), { teched, hp: G.p[0].hp })
+    let regrab = null
+    const hp0 = G.p[0].hp
+    if (teched) {
+      // 抜けたあとは両方とも地面にいて、もう一度つかめる
+      const ground = G.p.every(p => p.y === 0)
+      runSim(G, 60, () => ({}), () => ({}))
+      place(G, 300, 360)
+      const ev2 = runSim(G, 40, () => ({}), f => (f === 1 ? { a: 1, s: 1 } : {}))
+      regrab = ground && ev2.some(e => e.k === 'grab' && e.p === 0)
+    }
+    check(`throw tech at ${k}F`, teched === (k <= M.throw.tech) && (teched ? hp0 === SIM.HP && regrab : hp0 === SIM.HP - M.throw.dmg * 10), { teched, hp: hp0, regrab })
   }
-  // 6. ガードさせた直後の投げ：守る側が最速の技で暴れれば打撃が勝ち、ガードを続ければ投げが通る
-  for (const def of ['mash', 'guard']) {
-    const G = testGame(); place(G, 300, 345)
-    let grabbed = false, hitByStrike = false
-    const ev = runSim(G, 120, (f, G) => {
-      if (f === 1) return { a: 1 }
-      if (f > 1 && canAct(G.p[0]) && !grabbed) { grabbed = true; return { a: 1, s: 1 } }
-      return {}
-    }, (f, G) => {
-      if (def === 'guard') return { r: 1, d: 1 } // しゃがみガードを続ける（後ろに歩かない）
-      return { r: 1, a: G.p[1].st === 'block' && G.p[1].stun <= 2 ? 1 : 0 } // 最速の対空（後ろ+攻撃）で暴れる
-    })
-    hitByStrike = ev.some(e => e.k === 'hit' && e.p === 0)
-    const thrown = ev.some(e => e.k === 'grab' && e.p === 1)
-    check(`after blocked slash, defender ${def}`, def === 'mash' ? hitByStrike && !thrown : thrown, { thrown, hitByStrike })
+  // 6. ガードさせた直後のつかみ：守る側がどの通常技で暴れても打撃が勝ち、ガードを続ければ投げられる
+  {
+    const P1 = { slash: {}, thrust: { r: 1 }, lowSlash: { d: 1 } }
+    const DEF = { slash: {}, thrust: { l: 1 }, antiAir: { r: 1 }, lowSlash: { d: 1 }, guard: null }
+    const table = {}
+    let ok = true
+    for (const atk in P1) for (const dm in DEF) {
+      const G = testGame(); place(G, 300, 345)
+      const low = atk === 'lowSlash'
+      let grabbed = false, go = -1
+      const ev = runSim(G, 120, (f, G) => {
+        if (f === 1) return { ...P1[atk], a: 1 }
+        if (f > 1 && canAct(G.p[0]) && !grabbed) { grabbed = true; return { a: 1, s: 1 } }
+        return {}
+      }, (f, G) => {
+        const p = G.p[1], guard = { r: 1, d: low ? 1 : 0 }
+        if (!DEF[dm]) return { r: 1, d: 1 } // しゃがみガードを続ける（立ちガードだと後ろへ歩いてしまう）
+        if (go < 0 && p.st === 'block' && p.stun <= 1) go = f
+        if (go >= 0) return f < go + 6 ? { ...DEF[dm], a: 1 } : {}
+        return guard
+      })
+      const r = ev.some(e => e.k === 'grab' && e.p === 1) ? 'throw' : ev.some(e => e.k === 'hit' && e.p === 0) ? 'strike' : 'none'
+      table[atk + '>' + dm] = r
+      if (r !== (DEF[dm] ? 'strike' : 'throw')) ok = false
+    }
+    check('tick throw vs mashing / guarding', ok, table)
   }
   // 7. ダッシュは相手をすり抜ける
   {

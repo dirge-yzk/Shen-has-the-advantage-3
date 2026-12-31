@@ -360,6 +360,7 @@ function parrying(p) {
 }
 
 function dealDamage(G, d, amt) {
+  if (G.phase !== 'fight') return // 時間切れのあとは体力を変えない
   d.hp = Math.max(G.training ? 1 : 0, d.hp - amt)
   if (d.hp === 0) koStart(G)
 }
@@ -460,8 +461,9 @@ function startThrow(G, a, d) {
   // 壁に向かって投げるときは、投げ終わりの相手が画面に収まるよう、投げる側を下げる
   const m = a.mv, far = Math.max(...m.victim.map(v => v.at[0] - m.anchor[0])) + 40
   const lo = SIM.WALL, hi = SIM.STAGE - SIM.WALL
-  if (a.face > 0 && a.x + far > hi) a.x = Math.max(lo, hi - far)
-  if (a.face < 0 && a.x - far < lo) a.x = Math.min(hi, lo + far)
+  a.throwShift = 0
+  if (a.face > 0 && a.x + far > hi) a.throwShift = Math.max(lo, hi - far) - a.x
+  if (a.face < 0 && a.x - far < lo) a.throwShift = Math.min(hi, lo + far) - a.x
   d.st = 'thrown'; d.t = 0; d.mv = null; d.vx = d.vy = 0; d.thrownBy = a.idx; d.pushT = 0
   placeVictim(a, d, 0)
   G.ev.push({ k: 'grab', p: d.idx })
@@ -470,7 +472,7 @@ function startThrow(G, a, d) {
 function techSplit(G, a, d) {
   for (const [p, s] of [[a, -1], [d, 1]]) {
     const dir = Math.sign(d.x - a.x) || a.face
-    p.st = 'block'; p.t = 0; p.mv = null; p.stun = SIM.TECH_STUN; p.low = false
+    p.st = 'block'; p.t = 0; p.mv = null; p.stun = SIM.TECH_STUN; p.low = false; p.y = 0; p.vy = 0; p.vx = 0; p.thrownBy = -1
     p.pushV = s * dir * 30 / SIM.PUSH_T; p.pushT = SIM.PUSH_T; p.pushFrom = -1
     p.x = p.px = p.x
   }
@@ -490,6 +492,8 @@ function throwStep(G, a, d, m) {
   if (d.st !== 'thrown' || d.thrownBy !== a.idx) return
   // 投げ抜け：つかまれてから tech フレーム以内に攻撃+スキル
   if (a.t <= m.tech && d.gbuf > 0) { techSplit(G, a, d); return }
+  // 壁際では、投げ抜けの受付が終わってから 8 フレームかけて投げる側を下げる
+  if (a.throwShift && a.t > m.tech && a.t <= m.tech + 8) a.x += a.throwShift / 8
   let acc = 0, cell = 0
   for (let i = 0; i < m.dur.length; i++) { if (a.t < acc + m.dur[i]) { cell = i; break } acc += m.dur[i]; cell = i }
   placeVictim(a, d, cell)

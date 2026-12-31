@@ -100,7 +100,7 @@ const CHARS = {
       },
       // 攻撃+スキル：つかみ
       grab: {
-        kind: 'grab', sheet: 'shen/grab', cells: [0, 1, 2], dur: [5, 2, 18], hitCell: 1,
+        kind: 'grab', sheet: 'shen/grab', cells: [0, 1, 2], dur: [7, 2, 18], hitCell: 1,
         range: 85, throw: 'throw',
       },
       throw: {
