@@ -139,7 +139,12 @@ function cpuInput(G, idx, m) {
 
   if (!canAct(me)) {
     if (me.st === 'air' && !me.helpless) {
-      if (!me.airDash && dist > 120 && cpuRand(m) < k.airDash) { out.s = 1; return out }
+      // スレッシュ：背中に壁が近ければ、空中フックで前へ逃げる
+      if (me.ch === 'thresh' && !me.airDash) {
+        const wall = toward > 0 ? me.x - SIM.WALL : SIM.STAGE - SIM.WALL - me.x
+        if (wall < 90 && dist < 200 && cpuRand(m) < .25) { out.s = 1; return out }
+      }
+      if (me.ch !== 'thresh' && !me.airDash && dist > 120 && cpuRand(m) < k.airDash) { out.s = 1; return out }
       if (dist < 110 && cpuRand(m) < .15) { out.a = 1; if (cpuRand(m) < .3) out.d = 1 }
     }
     return out
@@ -185,6 +190,7 @@ function cpuInput(G, idx, m) {
       return out
     }
   }
+  if (me.ch === 'thresh' && dist < 115 && canAct(foe) && cpuRand(m) < k.poke * .25) { out.d = 1; out.s = 1; return out } // コマ投げ
   if (me.ch === 'thresh' && dist > 130 && dist < 280 && cpuRand(m) < k.zone) {
     // 離れていれば鎖を回す。ためたゲージが残っていれば、すぐ使うこともある
     const g = me.gauge

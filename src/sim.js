@@ -95,6 +95,14 @@ function startSkill(G, p, R, air) {
   if (id === 'rush') { p.armorUsed = false; p.chg.l = p.chg.r = 0 }
   if (id === 'leap') p.chg.d = 0
   startMove(G, p, id)
+  if (id === 'airHook') {
+    // 後ろへ投げるときは、そちらを向く。投げる先は決めた所（斜め上）で動かない
+    const m = p.mv
+    if (R.back) p.face = -p.face
+    p.vx = p.vy = 0
+    p.chain = { ph: 'out', len: 0, tx: p.x + p.face * (m.reach + m.from[0]), ty: Math.min(m.ceil, p.y + m.from[1] + m.rise) }
+    p.chain.tx = Math.max(SIM.WALL, Math.min(SIM.STAGE - SIM.WALL, p.chain.tx))
+  }
 }
 
 // 1人分の操作と状態の進行
@@ -326,6 +334,22 @@ function runMove(G, p, o, R) {
       endMove(p, Q)
       break
     }
+    case 'airhook': {
+      // 投げる → 引き寄せられる → 体を起こす → ふつうの空中（攻撃はできる。空中スキルはもう出ない）
+      const c = p.chain
+      p.vx = p.vy = 0
+      if (!c) { p.st = 'air'; p.t = 0; p.mv = null; break }
+      const hx = p.x + p.face * m.from[0], hy = p.y + m.from[1], full = Math.hypot(c.tx - hx, c.ty - hy)
+      if (c.ph === 'out') { c.len = Math.min(full, c.len + m.out); if (c.len >= full) c.ph = 'pull' }
+      else if (c.ph === 'pull') {
+        const dx = c.tx - hx, dy = c.ty - hy, d = Math.hypot(dx, dy)
+        if (d <= m.pull) { p.x += dx; p.y += dy; c.ph = 'done'; c.len = 0; c.doneT = t }
+        else { p.vx = dx / d * m.pull; p.vy = dy / d * m.pull; c.len = d - m.pull }
+      } else if (c.ph === 'done' && t >= c.doneT + m.after) {
+        p.st = 'air'; p.t = 0; p.mv = null; p.chain = null; p.vx = p.face * .8; p.baseVx = p.vx; p.vy = 0
+      }
+      break
+    }
     case 'chain': {
       // 振りかぶり → 伸びる → 戻る（または引き寄せる）→ 隙
       p.vx = 0
@@ -358,7 +382,7 @@ function physics(G, p) {
   if (p.st === 'thrown' || p.st === 'parried') return
   if (isAir(p)) {
     const m = p.st === 'atk' ? p.mv : null
-    const float = m && ((m.kind === 'airdash') || (m.kind === 'counter' && p.t < m.startup) || (m.kind === 'leap' && p.leapPh === 'apex'))
+    const float = m && ((m.kind === 'airdash') || m.kind === 'airhook' || (m.kind === 'counter' && p.t < m.startup) || (m.kind === 'leap' && p.leapPh === 'apex'))
     if (!float) p.vy -= p.c.gravity
     p.y += p.vy
     p.x += p.vx
@@ -439,6 +463,13 @@ const chainLine = (p, fx, fy, tx, ty) => ({ x0: p.x + p.face * fx, y0: p.y + fy,
 function chainSeg(p) {
   if (p.st !== 'atk') return null
   const m = p.mv
+  if (m.kind === 'airhook') {
+    const c = p.chain
+    if (!c || !c.len || c.ph === 'done') return null
+    const hx = p.x + p.face * m.from[0], hy = p.y + m.from[1], full = Math.hypot(c.tx - hx, c.ty - hy) || 1
+    const k = Math.min(1, c.len / full)
+    return { x0: hx, y0: hy, x1: hx + (c.tx - hx) * k, y1: hy + (c.ty - hy) * k }
+  }
   if (m.kind === 'chain') {
     const c = p.chain
     if (!c || !c.len || (c.ph !== 'out' && c.ph !== 'back' && c.ph !== 'pull')) return null
@@ -744,8 +775,21 @@ const chainBox = s => [Math.min(s.x0, s.x1), Math.min(s.y0, s.y1) - 8, Math.max(
 function chainHits(G) {
   for (const a of G.p) {
     const c = a.chain
-    if (!c || a.st !== 'atk' || a.mv.kind !== 'chain') continue
+    if (!c || a.st !== 'atk' || (a.mv.kind !== 'chain' && a.mv.kind !== 'airhook')) continue
     const m = a.mv, d = G.p[1 - a.idx]
+    if (m.kind === 'airhook') {
+      // 空中フック：鎖に攻撃か斧が触れたら、止まって落ちる（スレッシュは動けないまま落ちる）
+      const s = chainSeg(a)
+      if (!s) continue
+      const box = chainBox(s), hb = hitBox(d)
+      const ax = G.proj.find(x => x.o === d.idx && !x.dead && overlap(box, axeBox(x)))
+      if ((hb && overlap(hb, box)) || ax) {
+        if (ax) ax.dead = true
+        G.ev.push({ k: 'clash', x: s.x1, y: s.y1, p: d.idx, src: 'chain' })
+        a.st = 'air'; a.t = 0; a.mv = null; a.chain = null; a.vx = 0; a.vy = 0; a.helpless = true
+      }
+      continue
+    }
     if (c.ph === 'pull') { pullStep(G, a, d, m, c); continue }
     if (c.ph !== 'out') continue
     const s = chainSeg(a)

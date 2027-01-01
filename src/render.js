@@ -106,6 +106,7 @@ function pose(p) {
         if (p.vx !== 0 && m.walkSheet && SHEETS[m.walkSheet]) { const i = Math.floor(t / 6) % 6; return [m.walkSheet, p.walkDir > 0 ? i : 5 - i] }
         return [m.sheet, Math.floor(t / 5) % 4]
       }
+      if (m.kind === 'airhook') { const ph = p.chain ? p.chain.ph : 'done'; return [m.sheet, ph === 'out' ? 0 : ph === 'pull' ? 1 : 2] }
       if (m.kind === 'chain') {
         const ph = p.chain ? p.chain.ph : 'wind'
         return [m.sheet, ph === 'wind' ? (t < m.wind0 ? 0 : m.mode === 'hook' ? 1 : 0) : ph === 'pull' ? m.pullCell : ph === 'done' ? m.recCell : m.outCell]

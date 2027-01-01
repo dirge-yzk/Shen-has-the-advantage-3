@@ -973,6 +973,53 @@ function threshTests(check) {
     }
     check('thresh hook: Shen dash passes through', !!ok, ok || {})
   }
+  // 6. コマ投げ：120 まで届く。ダメージ 16。投げ抜けできる。外すと通常のつかみより隙が大きい
+  {
+    const grabAt = (dist, f2 = () => ({})) => {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 250, 250 + dist)
+      const ev = runSim(G, 90, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), f2)
+      return { G, ev, hp: G.p[1].hp, d: Math.abs(G.p[1].x - G.p[0].x) }
+    }
+    const a = grabAt(115), far = grabAt(135), tech = grabAt(100, f => ({ a: f === 14 ? 1 : 0, s: f === 14 ? 1 : 0 }))
+    check('thresh command grab: reach 120, dmg 16, throws forward', a.hp === SIM.HP - 160 && a.d > 170 && a.G.p[1].st === 'down' || a.hp === SIM.HP - 160 && a.d > 170, { hp: a.hp, d: a.d })
+    check('thresh command grab: misses at 135', far.hp === SIM.HP, { hp: far.hp })
+    check('thresh command grab can be teched', tech.hp === SIM.HP && tech.ev.some(e => e.k === 'tech'), { hp: tech.hp })
+    const recov = id => { const G = testGame(1, 'thresh', 'shen'); place(G, 200, 600); let n = 0; runSim(G, 80, f => (f === 1 ? (id === 'grab' ? { a: 1, s: 1 } : { d: 1, s: 1 }) : {}), () => ({}), G => { if (canAct(G.p[0]) && n > 0) return true; n++; return false }); return n }
+    const rg = recov('grab'), rc = recov('chainGrab')
+    check('thresh command grab whiff is longer than normal grab', rc >= rg + 10, { rg, rc })
+    // 壁際（前が壁）でも、投げた相手は画面に収まる
+    const G = testGame(1, 'thresh', 'shen'); place(G, SIM.STAGE - SIM.WALL - 110, SIM.STAGE - SIM.WALL)
+    let maxOut = 0
+    runSim(G, 90, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), G => { for (const p of G.p) maxOut = Math.max(maxOut, SIM.WALL - p.x, p.x - (SIM.STAGE - SIM.WALL)); return false })
+    check('thresh command grab at wall stays on screen', maxOut <= 0 && G.p[1].hp === SIM.HP - 160, { maxOut, hp: G.p[1].hp })
+  }
+  // 7. 空中フック：前（または後ろ）の斜め上へ約 150 動く。1 回のジャンプで 1 回。壁際から相手を越えて逃げられる
+  {
+    const hookJump = (x1, x2, f1, f2 = () => ({})) => {
+      const G = testGame(1, 'thresh', 'shen'); place(G, x1, x2)
+      const ids = [], x0 = G.p[0].x
+      let maxY = 0
+      const ev = runSim(G, 120, f1, f2, G => { const p = G.p[0]; maxY = Math.max(maxY, p.y); if (p.st === 'atk' && ids[ids.length - 1] !== p.mv.id) ids.push(p.mv.id); return false })
+      return { G, ev, ids: ids.join(), dx: G.p[0].x - x0, maxY }
+    }
+    const fwd = hookJump(300, 700, f => ({ u: f < 3 ? 1 : 0, s: f === 12 ? 1 : 0 }))
+    const back = hookJump(500, 800, f => ({ u: f < 3 ? 1 : 0, s: f === 12 ? 1 : 0, l: f === 12 ? 1 : 0 }))
+    check('thresh air hook: forward ~150', fwd.ids === 'airHook' && fwd.dx > 150 && fwd.dx < 200, { ids: fwd.ids, dx: fwd.dx })
+    check('thresh air hook: back ~150', back.ids === 'airHook' && back.dx < -150 && back.dx > -200, { ids: back.ids, dx: back.dx })
+    const twice = hookJump(300, 700, f => ({ u: f < 3 ? 1 : 0, s: f === 12 || f === 40 ? 1 : 0 }))
+    check('thresh air hook once per jump', twice.ids === 'airHook', { ids: twice.ids })
+    const esc = hookJump(SIM.WALL, SIM.WALL + 80, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }))
+    check('thresh air hook escapes the corner over the foe', esc.G.p[0].x > esc.G.p[1].x, { x: [esc.G.p[0].x, esc.G.p[1].x] })
+    // 鎖に攻撃が当たると止まって落ちる（オラフの対空の振り上げで試す）
+    let stop = null
+    for (let af = 4; af < 24 && !stop; af++) for (const x2 of [380, 420, 460]) {
+      if (stop) break
+      const G = testGame(1, 'thresh', 'olaf'); place(G, 250, x2)
+      const ev = runSim(G, 120, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }), f => ({ r: f === af ? 1 : 0, a: f === af ? 1 : 0 }))
+      if (ev.some(e => e.k === 'clash' && e.src === 'chain')) stop = { af, x: G.p[0].x }
+    }
+    check('thresh air hook is stopped by an attack on the chain', !!stop, stop || {})
+  }
   // 2. CPU 同士
   for (const [c1, c2, n] of [['thresh', 'shen', 6], ['shen', 'thresh', 4], ['thresh', 'olaf', 4]]) {
     const S = { wins: [0, 0, 0], bad: 0, stuck: 0, timeups: 0, rounds: 0, hits: {} }
@@ -1038,5 +1085,12 @@ const THRESH_SCENES = [
   ['フック（振りかぶり）', olafScene('thresh', 'shen', 200, 440, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, l: f === 46 ? 1 : 0 }), () => ({}), 52)],
   ['フック（伸びている所）', olafScene('thresh', 'shen', 200, 440, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, l: f === 46 ? 1 : 0 }), () => ({}), 64)],
   ['フック（引き寄せ）', olafScene('thresh', 'shen', 200, 420, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, l: f === 46 ? 1 : 0 }), () => ({}), 80)],
+  ['コマ投げ（つかんだ）', olafScene('thresh', 'shen', 250, 360, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 18)],
+  ['コマ投げ（頭上で回す）', olafScene('thresh', 'shen', 250, 360, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 32)],
+  ['コマ投げ（投げる）', olafScene('thresh', 'shen', 250, 360, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 40)],
+  ['コマ投げ（投げた後）', olafScene('thresh', 'shen', 250, 360, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 52)],
+  ['空中フック（投げる）', olafScene('thresh', 'shen', 150, 300, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }), () => ({}), 14)],
+  ['空中フック（引き寄せられる）', olafScene('thresh', 'shen', 150, 300, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }), () => ({}), 22)],
+  ['空中フック（体を起こす）', olafScene('thresh', 'shen', 150, 300, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }), () => ({}), 30)],
   ['ゲージ満タン', olafScene('thresh', 'thresh', 250, 450, f => ({ s: f >= 1 && f <= 85 ? 1 : 0 }), f => ({ s: f >= 1 && f <= 50 ? 1 : 0 }), 95)],
 ]

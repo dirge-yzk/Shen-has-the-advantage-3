@@ -338,9 +338,28 @@ const CHARS = {
         wind0: 8, outCell: 2, pullCell: 3, recCell: 3, rec: 12, from: [80, 100], tipY: 75, reach: 220, speed: [12, 17], back: 16,
         pullTo: 70, dmg: [5, 7], adv: 3,
       },
+      // 下スキル：コマ投げ。遠くまで届き、ダメージも大きい。投げ抜けできる。外すと隙が大きい
+      chainGrab: {
+        kind: 'grab', sheet: 'thresh/chain-grab', cells: [0, 0, 0], dur: [10, 2, 28], hitCell: 1,
+        range: 120, throw: 'chainSlam',
+      },
+      // 鎖で縛って引き寄せ、頭の上で回して前へ投げ飛ばす（相手は約 200 先に落ちる）
+      chainSlam: {
+        kind: 'throw', sheet: 'thresh/chain-grab', cells: [0, 1, 2, 3, 4], dur: [8, 8, 10, 8, 14],
+        dmg: 16, tech: 5, slam: 4, anchor: [90, 234],
+        victim: (typeof ASSETS !== 'undefined' && ASSETS.meta['thresh/chain-grab'] && ASSETS.meta['thresh/chain-grab'].victim) || [
+          { frame: 0, flip: true, at: [209, 232] }, { frame: 0, flip: true, at: [160, 218] }, { frame: 1, flip: true, at: [96, 116] },
+          { frame: 1, flip: false, at: [222, 158] }, { frame: 2, flip: false, at: [288, 228] }],
+      },
+      // 空中スキル：フックを斜め上へ投げ、そこまで自分を引き寄せる（前か後ろ。1 回のジャンプで 1 回）。
+      // 動いている間は攻撃できない。鎖に攻撃や斧が触れると止まって落ちる
+      airHook: {
+        kind: 'airhook', air: true, sheet: 'thresh/air-hook', cells: [0, 1, 2], dur: [6, 10, 8],
+        from: [60, 100], reach: 150, rise: 40, out: 25, pull: 15, after: 8, ceil: 210,
+      },
     },
     pickMove: (G, p, air, R) => air ? 'airChain' : R.down ? 'lowChain' : R.back ? 'chainUp' : R.fwd ? 'wideSwing' : 'jab',
-    pickSkill: (G, p, air, R) => air ? null : R.down ? null : 'spin',
+    pickSkill: (G, p, air, R) => air ? 'airHook' : R.down ? 'chainGrab' : 'spin',
   },
 }
 
