@@ -213,7 +213,7 @@ const CHARS = {
       // 前 スキル：まっすぐの斧投げ（弾）
       tossStraight: {
         kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2,
-        axe: 'straight', from: [50, 100], pvx: 5, pvy: 0, pg: 0, dmg: 8,
+        axe: 'straight', from: [50, 66], pvx: 5, pvy: 0, pg: 0, dmg: 8, // しゃがんだシェンにも当たる高さ
       },
       // 空中 N・前 スキル：空中からまっすぐ（少し下向き）
       airToss: {

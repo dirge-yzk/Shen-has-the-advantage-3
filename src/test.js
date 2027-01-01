@@ -561,6 +561,43 @@ function olafTests(check) {
     })
     check('one axe of each kind', maxS === 1 && maxAll === 2 && ev.filter(e => e.k === 'toss').length === 2, { maxS, maxAll, tosses: ev.filter(e => e.k === 'toss').length })
   }
+  {
+    // しゃがんだシェンにも、まっすぐの斧が当たる
+    const G = testGame(1, 'olaf', 'shen'); place(G, 250, 450)
+    const ev = runSim(G, 120, f => ({ r: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({ d: 1 }))
+    check('straight axe hits crouching', ev.some(e => e.k === 'hit' && e.p === 1 && e.src === 'axe'), {})
+  }
+  {
+    // 空中ダッシュも斧をすり抜ける
+    let ok = false, info = {}
+    for (let jf = 0; jf < 40 && !ok; jf++) for (const df of [8, 10, 12, 14]) {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 200, 470)
+      const ev = runSim(G, 110, f => ({ r: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), f => ({ u: f >= jf && f < jf + 3 ? 1 : 0, l: f === jf + df ? 1 : 0, s: f === jf + df ? 1 : 0 }))
+      if (ev.some(e => e.k === 'dash' && e.p === 1) && G.p[1].x < 300 && !ev.some(e => e.p === 1 && (e.k === 'hit' || e.k === 'block'))) { ok = true; info = { jf, df }; break }
+    }
+    check('air dash passes through axe', ok, info)
+  }
+  {
+    // 山なりの斧を投げてからつかむ。投げの間に斧が落ちてきても、投げは最後まで続く
+    let tried = 0, bad = 0
+    for (let gf = 26; gf <= 60; gf += 2) {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 250, 330)
+      let thrown = false
+      runSim(G, 160, f => ({ s: f === 1 ? 1 : 0, r: f > 20 && f < gf ? 1 : 0, a: f === gf ? 1 : 0, ...(f === gf ? { s: 1 } : {}) }), () => ({}), G => {
+        if (G.p[1].st === 'thrown') thrown = true
+        if (thrown && G.p[1].st === 'hit') bad++
+        return false
+      })
+      if (thrown) tried++
+    }
+    check('axe does not break a throw', tried > 0 && bad === 0, { tried, bad })
+  }
+  {
+    // 空中の前転を早く出しても、宙に浮いたままにならない
+    const G = testGame(1, 'olaf', 'shen'); place(G, 200, 600)
+    runSim(G, 90, f => ({ u: f < 3 ? 1 : 0, l: f === 8 ? 1 : 0, s: f === 8 ? 1 : 0 }), () => ({}))
+    check('air spin lands', G.p[0].y === 0 && canAct(G.p[0]), { y: G.p[0].y, st: G.p[0].st })
+  }
   // 3. タメ：41 フレームでは溜まらない、42 フレームで溜まる
   for (const [k, back, down] of [[40, 'tossArc', 'tossArc'], [41, 'rush', 'leap']]) {
     const G1 = testGame(1, 'olaf', 'shen'); place(G1, 400, 700)
@@ -623,7 +660,7 @@ function olafTests(check) {
       if (!dashed && G.p[0].st === 'atk' && G.p[0].mv.kind === 'rush' && G.p[0].t > 8) { dashed = true; return { l: 1, s: 1 } }
       return {}
     })
-    check('dash through rush', G.p[1].x < G.p[0].x && !ev.some(e => e.k === 'hit' && e.p === 1) && kept, { x0: Math.round(G.p[0].x), x1: Math.round(G.p[1].x), kept })
+    check('dash through rush: slam whiffs', G.p[1].x < G.p[0].x && !ev.some(e => e.k === 'hit' && e.p === 1) && kept, { x0: Math.round(G.p[0].x), x1: Math.round(G.p[1].x), kept })
   }
   // 5. 跳び込み：当たるのは1回
   for (const [g, want] of [['none', 'hit'], ['stand', 'block']]) {
@@ -673,7 +710,7 @@ function olafTests(check) {
     }
     S.avgRoundSec = +(S.frames / S.rounds / 60).toFixed(1)
     const used = S.ev.toss > 0 && (S.hits.chargeHit || 0) + (S.ev.armor || 0) > 0
-    check(`cpu soak ${c1} vs ${c2}`, used && S.bad === 0 && S.stuck === 0, S)
+    check(`cpu soak ${c1} vs ${c2}`, used && S.bad === 0 && S.stuck === 0 && S.timeups <= S.rounds * .2, S)
   }
 }
 
