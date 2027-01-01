@@ -30,7 +30,11 @@ function altSheet(s) {
     h = (h * 60 + 360) % 360
     const sat = ch / (1 - Math.abs(2 * l - 1))
     let nh, boost = 1.05
-    if (s.key.startsWith('olaf/')) {
+    if (s.key.startsWith('thresh/')) {
+      // スレッシュ：緑の霊の炎とランタンを、赤むらさきに
+      if (h >= 85 && h < 185) { nh = 330 + (h - 135) * .3; boost = 1.2 }
+      else continue
+    } else if (s.key.startsWith('olaf/')) {
       // オラフ：青緑のズボンと宝石を、はっきりした紫に。あごひげ・肌・毛皮はそのまま
       if (h >= 150 && h < 235) { nh = 280 + (h - 190) * .3; boost = 1.9 }
       else continue
@@ -332,6 +336,23 @@ function drawAxeTail(ctx, x, cam) {
   }
   ctx.restore()
 }
+// スレッシュの鎖：輪の絵を線に沿って並べ、先にフックを描く
+function drawChain(ctx, p, cam, alt) {
+  const c = chainSeg(p); if (!c) return
+  const L = SHEETS['thresh/chain-link'], H = SHEETS['thresh/hook']
+  const x0 = c.x0 - cam, y0 = SIM.FLOOR - c.y0, x1 = c.x1 - cam, y1 = SIM.FLOOR - c.y1
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy)
+  const flip = dx < 0 || (dx === 0 && p.face < 0), ang = Math.atan2(dy, flip ? -dx : dx)
+  const put = (s, cell, x, y) => {
+    const sx = cell % s.cols * s.w, sy = Math.floor(cell / s.cols) * s.h
+    ctx.save(); ctx.translate(Math.round(x), Math.round(y)); if (flip) ctx.scale(-1, 1); ctx.rotate(ang)
+    ctx.drawImage(alt ? altSheet(s) : s.img, sx, sy, s.w, s.h, -s.ax, -s.ay, s.w, s.h)
+    ctx.restore()
+  }
+  if (L) for (let d = 0, i = 0; d < len - 8; d += 9, i++) put(L, i % 2, x0 + dx * d / len, y0 + dy * d / len)
+  else { ctx.strokeStyle = '#6a8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke() }
+  if (H) put(H, 0, x1, y1)
+}
 function drawAxes(ctx, G, cam) {
   const s = SHEETS['olaf/axe-projectile']
   for (const x of G.proj) {
@@ -366,6 +387,7 @@ function drawGame(ctx, G, opt = {}) {
     const alt = p.idx === 1 && G.p[0].ch === G.p[1].ch
     drawTrail(ctx, p.idx, cam)
     drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y - (dy || 0), face || p.face, alt)
+    if (p.ch === 'thresh') drawChain(ctx, p, cam, alt)
     drawBarrier(ctx, p, cam, G.f)
     drawAxeGlow(ctx, p, cam, G.f)
   }

@@ -42,7 +42,7 @@ const MENU = [
 const LEVELS = ['easy', 'normal', 'hard'], LEVEL_NAME = { easy: 'やさしい', normal: 'ふつう', hard: 'つよい' }
 let level = 1
 // キャラ選び（1P 側と 2P 側）
-const ROSTER = ['shen', 'olaf']
+const ROSTER = ['shen', 'olaf', 'thresh']
 let pick = [0, 0]
 // メニューの下の行：1P のキャラ、2P のキャラ、CPU の強さ
 const OPTS = 3
@@ -173,8 +173,9 @@ function shot(kind) {
   if (kind === 'scenes') {
     // set=olaf2 はオラフの場面の後ろ半分（1枚に入らないため）
     const set = Q.get('set') || location.hash.slice(1) // #olaf2 でも選べる
-    const from = /^olaf@(\d+)$/.exec(set) // #olaf@16 なら 16 番目から
-    const LIST = set === 'olaf' ? OLAF_SCENES : set === 'olaf2' ? OLAF_SCENES.slice(10) : from ? OLAF_SCENES.slice(+from[1]) : SCENES
+    const from = /^(olaf|thresh)@(\d+)$/.exec(set) // #olaf@16 なら 16 番目から
+    const SETS = { olaf: OLAF_SCENES, thresh: THRESH_SCENES }
+    const LIST = SETS[set] || (set === 'olaf2' ? OLAF_SCENES.slice(10) : from ? SETS[from[1]].slice(+from[2]) : SCENES)
     const cols = 2, rows = Math.ceil(LIST.length / cols)
     cv.width = SIM.VIEW * cols; cv.height = 290 * rows; noFit = true
     cv.style.cssText = 'width:' + cv.width * 2 + 'px;height:' + cv.height * 2 + 'px'

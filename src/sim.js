@@ -338,10 +338,12 @@ function landed(G, p) {
   // 斧で空中からはたき落とされたときは、ダウンせず足から着地する
   if (p.st === 'airhit' && p.noDown && p.hp > 0) { p.noDown = false; p.st = 'land'; p.t = 0; p.land = 10; p.landCell = -1; p.landMv = null; p.vx = 0; p.mv = null; return }
   if (p.st === 'airhit') { setSt(p, 'down'); p.vx = 0; G.ev.push({ k: 'thud', p: p.idx }); return }
-  const m = p.st === 'atk' ? p.mv : null
+  const m = p.st === 'atk' ? p.mv : null, mt = p.t
   p.vx = 0; p.baseVx = undefined
   p.st = 'land'; p.t = 0
   p.land = m && m.landTime ? m.landTime : SIM.LAND
+  // スレッシュの空中攻撃：鎖を戻す前に着地すると、大きな着地の隙
+  if (m && m.chainLand && mt < m.chainLand) p.land = m.landLong
   p.landCell = m && m.landCell !== undefined ? m.landCell : -1
   p.landMv = m && m.landCell !== undefined ? m : null
   p.mv = null
@@ -391,6 +393,22 @@ function worldBox(p, b) {
   return [x1, p.y + b[1], x2, p.y + b[3]]
 }
 
+// スレッシュの鎖：手から先までの線（世界の座標）。当たり・止められる判定・描画で使う
+const chainLine = (p, fx, fy, tx, ty) => ({ x0: p.x + p.face * fx, y0: p.y + fy, x1: p.x + p.face * tx, y1: p.y + ty })
+function chainSeg(p) {
+  if (p.st !== 'atk') return null
+  const m = p.mv
+  if (m.chain && m.kind === 'strike') {
+    // 空中攻撃：3 フレームで伸びて、当たるコマの間は伸びきり、10 フレームで戻る
+    const t = p.t - m.startup, back = 10
+    if (t < 0 || t >= m.active + back) return null
+    const k = t < 3 ? (t + 1) / 3 : t < m.active ? 1 : 1 - (t - m.active + 1) / (back + 1)
+    const [fx, fy] = m.chain.from, [tx, ty] = m.chain.to
+    return chainLine(p, fx, fy, fx + (tx - fx) * k, fy + (ty - fy) * k)
+  }
+  return null
+}
+
 function hurtBoxes(p) {
   const h = p.c.hurt
   switch (p.st) {
@@ -426,7 +444,7 @@ const overlap = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[
 function airRemain(a, m) {
   let y = a.y, vy = a.vy, n = 0
   while (y > 0 && n < 300) { vy -= a.c.gravity; y += vy; n++ }
-  return n + (m.landTime || SIM.LAND)
+  return n + (m.chainLand && a.t + n < m.chainLand ? m.landLong : (m.landTime || SIM.LAND))
 }
 
 function canGuard(d, a, guard) {
@@ -568,11 +586,15 @@ function startThrow(G, a, d) {
   if (d.x !== a.x) a.face = d.x > a.x ? 1 : -1
   startMove(G, a, a.mv.throw)
   // 壁に向かって投げるときは、投げ終わりの相手が画面に収まるよう、投げる側を下げる
-  const m = a.mv, far = Math.max(...m.victim.map(v => v.at[0] - m.anchor[0])) + 40
+  // 後ろへ投げる技（スレッシュ）は、背中側の壁でも同じように下げる
+  const m = a.mv, offs = m.victim.map(v => v.at[0] - m.anchor[0])
+  const far = Math.max(0, ...offs) + 40, back = Math.min(...offs) < 0, near = Math.min(...offs) - 40
   const lo = SIM.WALL, hi = SIM.STAGE - SIM.WALL
   a.throwShift = 0
   if (a.face > 0 && a.x + far > hi) a.throwShift = Math.max(lo, hi - far) - a.x
   if (a.face < 0 && a.x - far < lo) a.throwShift = Math.min(hi, lo + far) - a.x
+  if (back && a.face > 0 && a.x + near < lo) a.throwShift = Math.min(hi, lo - near) - a.x
+  if (back && a.face < 0 && a.x - near > hi) a.throwShift = Math.max(lo, hi + near) - a.x
   d.st = 'thrown'; d.t = 0; d.mv = null; d.vx = d.vy = 0; d.thrownBy = a.idx; d.pushT = 0
   placeVictim(a, d, 0)
   G.ev.push({ k: 'grab', p: d.idx })
@@ -590,7 +612,7 @@ function techSplit(G, a, d) {
 
 // 投げの各コマで、相手をどこに・どの絵で描くか（絵のメモ victim から）
 function placeVictim(a, d, cell) {
-  const m = a.c.moves.throw, v = m.victim[Math.min(cell, m.victim.length - 1)]
+  const m = a.st === 'atk' && a.mv.victim ? a.mv : a.c.moves.throw, v = m.victim[Math.min(cell, m.victim.length - 1)]
   d.x = Math.max(SIM.WALL, Math.min(SIM.STAGE - SIM.WALL, a.x + a.face * (v.at[0] - m.anchor[0])))
   d.y = Math.max(0, m.anchor[1] - v.at[1])
   d.thrownCell = v.frame

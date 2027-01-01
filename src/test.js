@@ -16,7 +16,7 @@ const GUARD = { none: {}, stand: { r: 1 }, crouch: { r: 1, d: 1 } }
 function measureGround(id, dist, guard, ch = 'shen', vs = 'shen') {
   const G = testGame(1, ch, vs)
   place(G, 300, 300 + dist)
-  const dir = { slash: {}, thrust: { r: 1 }, antiAir: { l: 1 }, lowSlash: { d: 1 }, axe: {}, doubleAxe: { r: 1 }, bigSwing: { l: 1 }, lowAxe: { d: 1 } }[id]
+  const dir = { slash: {}, thrust: { r: 1 }, antiAir: { l: 1 }, lowSlash: { d: 1 }, axe: {}, doubleAxe: { r: 1 }, bigSwing: { l: 1 }, lowAxe: { d: 1 }, jab: {}, wideSwing: { r: 1 }, chainUp: { l: 1 }, lowChain: { d: 1 } }[id]
   let res = null, tA = -1, tD = -1, f = 0
   for (; f < 200; f++) {
     const i1 = { ...dir, a: f === 1 ? 1 : 0 }
@@ -104,6 +104,7 @@ function runTests() {
   out.antiAir = antiAirTable()
   skillTests(check)
   olafTests(check)
+  threshTests(check)
   // 空中で食らうとダウン
   {
     const G = testGame(); place(G, 300, 345)
@@ -801,7 +802,8 @@ function olafTests(check) {
     check('air toss once per jump', maxP === 1 && ev.filter(e => e.k === 'toss').length === 1, { maxP })
   }
   // 7. 投げ：4 つの組み合わせで、壁際でも画面に収まり、ダメージが入る
-  for (const [c1, c2] of [['olaf', 'shen'], ['shen', 'olaf'], ['olaf', 'olaf'], ['shen', 'shen']]) for (const [x1, x2] of [[300, 360], [SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL]]) {
+  const PAIRS = [['olaf', 'shen'], ['shen', 'olaf'], ['olaf', 'olaf'], ['shen', 'shen'], ['thresh', 'shen'], ['shen', 'thresh'], ['thresh', 'olaf'], ['olaf', 'thresh'], ['thresh', 'thresh']]
+  for (const [c1, c2] of PAIRS) for (const [x1, x2] of [[300, 360], [SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL], [SIM.WALL, SIM.WALL + 60]]) {
     const G = testGame(1, c1, c2); place(G, x1, x2)
     let maxOut = 0
     runSim(G, 80, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), G => { for (const p of G.p) maxOut = Math.max(maxOut, SIM.WALL - p.x, p.x - (SIM.STAGE - SIM.WALL)); return false })
@@ -820,6 +822,48 @@ function olafTests(check) {
     S.avgRoundSec = +(S.frames / S.rounds / 60).toFixed(1)
     const used = S.ev.toss > 0 && (S.hits.chargeHit || 0) + (S.ev.armor || 0) > 0
     check(`cpu soak ${c1} vs ${c2}`, used && S.bad === 0 && S.stuck === 0 && S.timeups <= S.rounds * .2, S)
+  }
+}
+
+// ---- スレッシュ ----
+function threshTests(check) {
+  const T = CHARS.thresh.moves
+  // 1. 通常技の有利（相手はシェン）。後ろ攻撃（振り上げ）は高いので、しゃがんだ相手には当たらない
+  const dists = { jab: 100, wideSwing: 190, chainUp: 110, lowChain: 180 }
+  for (const id of Object.keys(dists)) for (const g of ['none', 'stand', 'crouch']) {
+    const m = T[id], r = measureGround(id, dists[id], g, 'thresh')
+    let want = 'hit'
+    if (g !== 'none' && (m.guard === 'any' || (m.guard === 'stand') === (g === 'stand'))) want = 'block'
+    if (id === 'chainUp' && g === 'crouch') { check('thresh chainUp misses crouching', r.res === 'miss', r); continue }
+    const adv = want === 'hit' ? m.onHit : m.onBlock
+    check(`thresh ${id} vs ${g}`, r.res === want && r.adv === adv, { got: r.res, want, adv: r.adv, wantAdv: adv })
+  }
+  for (const g of ['none', 'stand', 'crouch']) {
+    const rs = measureAir('airChain', g, 'thresh'), want = g === 'stand' ? 'block' : 'hit'
+    const adv = want === 'hit' ? T.airChain.onHit : T.airChain.onBlock
+    check(`thresh airChain vs ${g}`, rs.length > 0 && rs.every(r => r.res === want && r.adv === adv), { n: rs.length, got: [...new Set(rs.map(r => r.res))], advs: [...new Set(rs.map(r => r.adv))], wantAdv: adv })
+  }
+  {
+    // 空中攻撃：鎖を戻す前に着地すると、大きな着地の隙。戻してからなら、ふつうの着地
+    const landOf = at => {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 200, 600)
+      let land = 0
+      runSim(G, 120, f => ({ u: f < 3 ? 1 : 0, a: f === at ? 1 : 0 }), () => ({}), G => { if (G.p[0].st === 'land') { land = G.p[0].land; return true } return false })
+      return land
+    }
+    const late = landOf(36), early = landOf(8)
+    check('thresh air chain: late = long landing', late === T.airChain.landLong && early === SIM.LAND, { late, early })
+  }
+  // 2. CPU 同士（まだ鎖回しなどはない）
+  for (const [c1, c2, n] of [['thresh', 'shen', 6], ['shen', 'thresh', 4], ['thresh', 'olaf', 4]]) {
+    const S = { wins: [0, 0, 0], bad: 0, stuck: 0, timeups: 0, rounds: 0, hits: {} }
+    for (let s = 1; s <= n; s++) {
+      const r = cpuMatch(s * 7919, 'normal', 'normal', c1, c2)
+      S.wins[r.result < 0 ? 2 : r.result]++; S.rounds += r.rounds; S.timeups += r.timeups
+      if (r.bad) { S.bad++; S.badSt = r.badSt } if (!r.ended) S.stuck++
+      for (const k in r.hits) S.hits[k] = (S.hits[k] || 0) + r.hits[k]
+    }
+    check(`cpu soak ${c1} vs ${c2}`, S.bad === 0 && S.stuck === 0, S)
   }
 }
 
@@ -856,4 +900,16 @@ const OLAF_SCENES = [
   ['シェンがオラフを投げる（3コマ目）', olafScene('shen', 'olaf', 330, 390, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), 29)],
   ['オラフがオラフを投げる（2コマ目）', olafScene('olaf', 'olaf', 330, 390, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), 19)],
   ['オラフのダウン', olafScene('shen', 'olaf', 330, 390, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), 60)],
+]
+
+// ---- スレッシュの確認用の場面（?shot=scenes#thresh、#thresh@6 なら 6 番目から）----
+const THRESH_SCENES = [
+  ['スレッシュ対シェン', olafScene('thresh', 'shen', 280, 420, () => ({}), () => ({}), 20)],
+  ['スレッシュ同士（2P の色）', olafScene('thresh', 'thresh', 280, 420, () => ({}), () => ({}), 20)],
+  ['N 攻撃', olafScene('thresh', 'shen', 300, 420, f => ({ a: f === 1 ? 1 : 0 }), () => ({}), 7)],
+  ['前 攻撃（横なぎ）', olafScene('thresh', 'shen', 250, 450, f => ({ r: 1, a: f === 1 ? 1 : 0 }), () => ({}), 17)],
+  ['後ろ 攻撃（振り上げ）', olafScene('thresh', 'shen', 300, 420, f => ({ l: f < 3 ? 1 : 0, a: f === 1 ? 1 : 0 }), () => ({}), 18)],
+  ['下 攻撃', olafScene('thresh', 'shen', 250, 450, f => ({ d: 1, a: f === 1 ? 1 : 0 }), () => ({}), 13)],
+  ['空中攻撃（鎖）', olafScene('thresh', 'shen', 250, 420, f => ({ u: f < 3 ? 1 : 0, a: f === 14 ? 1 : 0 }), () => ({}), 20)],
+  ['投げ', olafScene('thresh', 'shen', 300, 360, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), 30)],
 ]

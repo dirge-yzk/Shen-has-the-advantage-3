@@ -253,6 +253,80 @@ const CHARS = {
       return R.back || R.down ? 'tossArc' : 'tossStraight' // 飛んでいる種類なら、投げる時にもう一方へ替える
     },
   },
+  thresh: {
+    name: 'スレッシュ',
+    // 手の長い鎖で、遠めから振る
+    cpu: { poke: 190, low: 190, want: { shen: 200, olaf: 200, thresh: 190 } },
+    walkF: 1.3, walkB: 1.0,
+    jumpV: 7.0, gravity: .36, jumpF: 2.6, jumpB: 2.4, airCtl: .06, airCtlMax: .45,
+    push: { w: 20, h: 90, airY: 40, airH: 80 },
+    hurt: {
+      stand: [-24, 0, 24, 132],
+      crouch: [-26, 0, 26, 88],
+      air: [-22, 10, 22, 135],
+    },
+    anim: {
+      idle: { sheet: 'thresh/idle', cells: [0, 1, 2, 3], each: 12 },
+      walk: { sheet: 'thresh/walk', cells: [0, 1, 2, 3, 4, 5], each: 6 },
+      crouch: { sheet: 'thresh/crouch' },
+      jump: { sheet: 'thresh/jump' },
+      guard: { sheet: 'thresh/guard' },
+      crouchGuard: { sheet: 'thresh/crouch-guard' },
+      hit: { sheet: 'thresh/hit' },
+      crouchHit: { sheet: 'thresh/crouch-hit' },
+      airHit: { sheet: 'thresh/air-hit' },
+      down: { sheet: 'thresh/down' },
+      thrown: { sheet: 'thresh/thrown' },
+      win: { sheet: 'thresh/win', each: 14 },
+    },
+    moves: {
+      // N 攻撃：短く持った鎖で、すばやく前を払う（隙が少ない）
+      jab: {
+        sheet: 'thresh/jab', cells: [0, 1, 2, 3], dur: [3, 3, 3, 10], hitCell: 1,
+        dmg: 6, guard: 'any', onHit: 2, onBlock: -1,
+        box: [40, 80, 160, 125], ext: [24, 85, 90, 115],
+      },
+      // 前 攻撃：鎖を頭上で回してから、前へ大きく横なぎ（範囲が広い。振りが大きく隙も大きい）
+      wideSwing: {
+        sheet: 'thresh/wide-swing', cells: [0, 1, 2, 3, 4, 5], dur: [5, 5, 4, 5, 7, 12], hitCell: 3,
+        dmg: 11, guard: 'any', onHit: 0, onBlock: -8,
+        box: [60, 70, 245, 125], ext: [24, 80, 110, 120],
+      },
+      // 後ろ 攻撃：鎖を前の上へ振り上げる。地上の相手の頭にも当たる。上の判定は遅いので、対空は早めに出す
+      chainUp: {
+        sheet: 'thresh/chain-up', cells: [0, 1, 2, 3, 4], dur: [5, 5, 6, 6, 14], hitCell: 2, activeLen: 12,
+        dmg: 9, guard: 'any', onHit: 0, onBlock: -7,
+        box: [30, 100, 180, 265], // 2 つの当たるコマ（斜め上・真上）をまとめた箱
+      },
+      // 下 攻撃：鎖を床すれすれに長く払う下段（長いが、後隙が大きい）
+      lowChain: {
+        sheet: 'thresh/low-chain', cells: [0, 1, 2, 3], dur: [5, 5, 6, 16], hitCell: 2,
+        dmg: 6, guard: 'crouch', onHit: -2, onBlock: -10, crouching: true,
+        box: [40, 0, 230, 30], ext: [26, 0, 150, 30],
+      },
+      // 空中 攻撃（どの向きでも）：斜め前下へ鎖（先だけ当たる）。鎖を戻す前に着地すると、大きな着地の隙
+      airChain: {
+        sheet: 'thresh/air-chain', cells: [0, 1, 2], dur: [4, 8, 999], hitCell: 1,
+        dmg: 7, guard: 'stand', air: true, onHit: 2, onBlock: -2,
+        box: [120, -60, 185, 5], chainLand: 24, landLong: 22,
+        chain: { from: [60, 64], to: [160, -40] },
+      },
+      grab: {
+        kind: 'grab', sheet: 'thresh/grab', cells: [0, 1, 2], dur: [7, 2, 18], hitCell: 1,
+        range: 85, throw: 'throw',
+      },
+      // 投げ：鎖で縛って、後ろの床へ叩きつける
+      throw: {
+        kind: 'throw', sheet: 'thresh/throw', cells: [0, 1, 2, 3], dur: [8, 10, 10, 14],
+        dmg: 12, tech: 5, slam: 3, anchor: [90, 194],
+        victim: (typeof ASSETS !== 'undefined' && ASSETS.meta['thresh/throw'] && ASSETS.meta['thresh/throw'].victim) || [
+          { frame: 0, flip: true, at: [164, 188] }, { frame: 1, flip: true, at: [95, 92] },
+          { frame: 2, flip: true, at: [10, 184] }, { frame: 2, flip: true, at: [-30, 194] }],
+      },
+    },
+    pickMove: (G, p, air, R) => air ? 'airChain' : R.down ? 'lowChain' : R.back ? 'chainUp' : R.fwd ? 'wideSwing' : 'jab',
+    pickSkill: (G, p, air, R) => null,
+  },
 }
 
 // 押したボタンと向きから技を選ぶ
