@@ -773,6 +773,8 @@ function shootDown(G) {
 // ---- スレッシュの鎖 ----
 const chainBox = s => [Math.min(s.x0, s.x1), Math.min(s.y0, s.y1) - 8, Math.max(s.x0, s.x1), Math.max(s.y0, s.y1) + 8]
 function chainHits(G) {
+  // 先に両方の当たりを決めてから、まとめて当てる（同じフレームの相打ちで 1P だけが勝たないように）
+  const todo = []
   for (const a of G.p) {
     const c = a.chain
     if (!c || a.st !== 'atk' || (a.mv.kind !== 'chain' && a.mv.kind !== 'airhook')) continue
@@ -783,11 +785,11 @@ function chainHits(G) {
       if (!s) continue
       const box = chainBox(s), hb = hitBox(d)
       const ax = G.proj.find(x => x.o === d.idx && !x.dead && overlap(box, axeBox(x)))
-      if ((hb && overlap(hb, box)) || ax) {
+      if ((hb && overlap(hb, box)) || ax) todo.push(() => {
         if (ax) ax.dead = true
         G.ev.push({ k: 'clash', x: s.x1, y: s.y1, p: d.idx, src: 'chain' })
         a.st = 'air'; a.t = 0; a.mv = null; a.chain = null; a.vx = 0; a.vy = 0; a.helpless = true
-      }
+      })
       continue
     }
     if (c.ph === 'pull') { pullStep(G, a, d, m, c); continue }
@@ -798,9 +800,7 @@ function chainHits(G) {
     const box = chainBox(s), hb = hitBox(d)
     const ax = G.proj.find(x => x.o === d.idx && !x.dead && overlap(box, axeBox(x)))
     if ((hb && overlap(hb, box)) || ax) {
-      if (ax) ax.dead = true
-      c.ph = 'back'
-      G.ev.push({ k: 'clash', x: s.x1, y: s.y1, p: d.idx, src: 'chain' })
+      todo.push(() => { if (ax) ax.dead = true; c.ph = 'back'; G.ev.push({ k: 'clash', x: s.x1, y: s.y1, p: d.idx, src: 'chain' }) })
       continue
     }
     // 当たるのは先だけ
@@ -808,9 +808,9 @@ function chainHits(G) {
     const tip = [s.x1 - 14, s.y1 - 14, s.x1 + 14, s.y1 + 14]
     const hurt = hurtBoxes(d).find(h => overlap(tip, h))
     if (!hurt) continue
-    if (m.mode === 'extend') chainStrike(G, a, d, m, c, tip, hurt)
-    else hookHit(G, a, d, m, c, s)
+    todo.push(() => { if (m.mode === 'extend') chainStrike(G, a, d, m, c, tip, hurt); else hookHit(G, a, d, m, c, s) })
   }
+  for (const f of todo) f()
   G.proj = G.proj.filter(x => !x.dead)
 }
 // 鎖を伸ばす（物理）の先が当たった：当身で取れる。当たればダウン

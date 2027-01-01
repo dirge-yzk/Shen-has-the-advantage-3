@@ -863,6 +863,10 @@ function threshTests(check) {
     spinFor(G, 30); const g2 = G.p[0].gauge
     spinFor(G, 25); const g3 = G.p[0].gauge
     check('thresh gauge: half + half, kept after N release, max 80', g1 === 30 && st1 !== 'atk' && g2 === 60 && g3 === SIM.GAUGE, { g1, st1, g2, g3 })
+    // 攻撃を受けても減らない
+    place(G, 300, 390)
+    runSim(G, 60, () => ({}), f => ({ a: f === 1 ? 1 : 0 }))
+    check('thresh gauge is kept after being hit', G.p[0].hp < SIM.HP && G.p[0].gauge === SIM.GAUGE, { hp: G.p[0].hp, g: G.p[0].gauge })
     resetRound(G)
     check('thresh gauge resets each round', G.p[0].gauge === 0, { g: G.p[0].gauge })
   }
@@ -973,6 +977,27 @@ function threshTests(check) {
     }
     check('thresh hook: Shen dash passes through', !!ok, ok || {})
   }
+  {
+    // 跳んでいる相手にフック：地上へ下ろして、動けるようになる（固まらない）
+    let got = null
+    for (let jf = 1; jf < 20 && !got; jf += 2) {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 250, 450); G.p[0].gauge = 40
+      let hit = false, tA = -1, tD = -1
+      runSim(G, 160, f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }), f => ({ u: f === jf ? 1 : 0 }), (G, ev) => {
+        if (!hit && ev.some(e => e.src === 'hook' && e.k === 'hit' && e.p === 1)) { hit = G.p[1].y > 0 ? 'air' : 'ground' }
+        if (hit && G.stop === 0 && !G.p[1].pulled) { if (tA < 0 && canAct(G.p[0])) tA = G.f; if (tD < 0 && canAct(G.p[1])) tD = G.f }
+        return tA >= 0 && tD >= 0
+      })
+      if (hit === 'air') got = { jf, adv: tD - tA, y: G.p[1].y }
+    }
+    check('thresh hook on a jumping foe: pulled down, +3', got && got.adv === 3 && got.y === 0, got || {})
+  }
+  {
+    // スレッシュ同士：同じフレームに鎖の先が当たったら、両方当たる（1P だけが勝たない）
+    const G = testGame(1, 'thresh', 'thresh'); place(G, 200, 450); G.p[0].gauge = G.p[1].gauge = 40
+    runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, r: f === 2 ? 1 : 0 }), f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }))
+    check('thresh mirror: same-frame chains both hit', G.p[0].hp === SIM.HP - 90 && G.p[1].hp === SIM.HP - 90, { hp: [G.p[0].hp, G.p[1].hp] })
+  }
   // 6. コマ投げ：120 まで届く。ダメージ 16。投げ抜けできる。外すと通常のつかみより隙が大きい
   {
     const grabAt = (dist, f2 = () => ({})) => {
@@ -1021,7 +1046,7 @@ function threshTests(check) {
     check('thresh air hook is stopped by an attack on the chain', !!stop, stop || {})
   }
   // 2. CPU 同士
-  for (const [c1, c2, n] of [['thresh', 'shen', 6], ['shen', 'thresh', 4], ['thresh', 'olaf', 4]]) {
+  for (const [c1, c2, n] of [['thresh', 'shen', 6], ['shen', 'thresh', 4], ['thresh', 'olaf', 4], ['olaf', 'thresh', 4], ['thresh', 'thresh', 4]]) {
     const S = { wins: [0, 0, 0], bad: 0, stuck: 0, timeups: 0, rounds: 0, hits: {} }
     for (let s = 1; s <= n; s++) {
       const r = cpuMatch(s * 7919, 'normal', 'normal', c1, c2)
@@ -1029,7 +1054,8 @@ function threshTests(check) {
       if (r.bad) { S.bad++; S.badSt = r.badSt } if (!r.ended) S.stuck++
       for (const k in r.hits) S.hits[k] = (S.hits[k] || 0) + r.hits[k]
     }
-    check(`cpu soak ${c1} vs ${c2}`, S.bad === 0 && S.stuck === 0, S)
+    const used = ['chain', 'hook', 'chainSlam'].every(k => S.hits[k] > 0)
+    check(`cpu soak ${c1} vs ${c2}`, used && S.bad === 0 && S.stuck === 0 && S.timeups <= S.rounds * .25, S)
   }
 }
 

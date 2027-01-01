@@ -98,7 +98,7 @@ function cpuInput(G, idx, m) {
   }
 
   // 相手の攻撃が見えたら、一度だけ守り方を決める
-  const threat = o.st === 'atk' && o.mv && ((o.mv.kind === 'strike' && dist < reachOf(o.mv) + 40) || (o.mv.kind === 'chain' && dist < o.mv.reach + 60))
+  const threat = o.st === 'atk' && o.mv && ((o.mv.kind === 'strike' && dist < reachOf(o.mv) + 40) || (o.mv.kind === 'chain' && dist < o.mv.reach + o.mv.from[0] + 40))
   const air = o.st === 'air' || (o.st === 'atk' && o.mv && o.mv.air)
   if (threat) {
     if (m.seen !== o.mv || m.seenEnd < G.f) {
