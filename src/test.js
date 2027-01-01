@@ -835,14 +835,13 @@ function searchTests(check) {
     const bad = []
     for (const a of ['shen', 'olaf', 'thresh']) for (const b of ['shen', 'olaf', 'thresh']) {
       const G = newGame({ seed: 17, p1: a, p2: b }), c1 = makeCpu(5, 'hard'), c2 = makeCpu(9, 'hard')
+      let S = null, left = 0
       for (let f = 0; f < 4000 && G.phase !== 'end'; f++) {
-        if (f % 97 === 0 && G.phase === 'fight') {
-          const S = cloneGame(G), T = cloneGame(G), i1 = [], i2 = []
-          for (let k = 0; k < 60; k++) { const x = cpuInput(S, 0, c1), y = cpuInput(S, 1, c2); i1.push(x); i2.push(y); step(S, x, y); S.ev.length = 0 }
-          for (let k = 0; k < 60; k++) { step(T, i1[k], i2[k]); T.ev.length = 0 }
-          if (ser(S) !== ser(T)) bad.push(a + '/' + b + '@' + f)
-        }
-        step(G, cpuInput(G, 0, c1), cpuInput(G, 1, c2)); G.ev.length = 0
+        // 写しを取り、元と同じ入力で 60 フレーム進めて、元と写しを比べる
+        if (f % 97 === 0 && G.phase === 'fight') { S = cloneGame(G); left = 60 }
+        const x = cpuInput(G, 0, c1), y = cpuInput(G, 1, c2)
+        step(G, x, y); G.ev.length = 0
+        if (S) { step(S, x, y); S.ev.length = 0; if (--left === 0) { if (ser(S) !== ser(G)) bad.push(a + '/' + b + '@' + f); S = null } }
       }
     }
     check('search: a cloned state replays exactly', bad.length === 0, { bad: bad.slice(0, 5) })

@@ -2,7 +2,8 @@
 // 状態を写して裏で数十フレーム先まで進め、その表から相手に読まれにくい混ぜ方を求めて選ぶ。
 // 乱数は CPU の種から作るので、結果は毎回同じ。相手の CPU の中身や、相手がそのフレームに押したボタンは見ない。
 
-const SEARCH = { cap: 70, iters: 300, delay: 0, tech: 1 }
+// techRead：投げ抜けの受付（5 フレーム）より反応が遅いとき、読みで投げ抜けを押す割合
+const SEARCH = { cap: 70, iters: 300, delay: 0, techRead: .35 }
 
 // ---- 状態を写す（技の決まりなどの動かない物は、写さずに同じ物を指す）----
 const STATIC_OBJ = new WeakSet()
@@ -91,11 +92,20 @@ function myMacros(me, G) {
   return L.map(id => MACROS[id])
 }
 // 相手の候補（少なめ）：動けるなら、守る・速い技・長い技・つかみ・跳び込み・キャラの飛び道具
+// 相手の溜めやゲージは、見えている状態から分かる
 function foeMacros(foe) {
   const L = ['wait', 'guard', 'guardLow', 'walkF', 'N', 'F', 'D', 'grab', 'jumpFa6', 'jumpFa14', 'jumpUa8']
-  if (foe.ch === 'shen') L.push('parryH', 'dashSlash')
-  if (foe.ch === 'olaf') L.push('tossStraight', 'tossArc')
-  if (foe.ch === 'thresh') L.push('spinHalfChain', foe.gauge >= SIM.GAUGE_HALF ? 'chainNow' : 'chainGrab')
+  if (foe.ch === 'shen') L.push('parryH', 'parryL', 'dashSlash', 'dashGrab')
+  if (foe.ch === 'olaf') {
+    L.push('tossStraight', 'tossArc')
+    const back = foe.face > 0 ? foe.chg.l : foe.chg.r
+    if (back >= SIM.CHARGE - 12) L.push('rushNow')
+    if (foe.chg.d >= SIM.CHARGE - 12) L.push('leapNow')
+  }
+  if (foe.ch === 'thresh') {
+    L.push('spinHalfChain', 'spinHalfHook', 'chainGrab')
+    if (foe.gauge >= SIM.GAUGE_HALF) L.push('chainNow', 'hookNow')
+  }
   return L.map(id => MACROS[id])
 }
 
@@ -252,8 +262,13 @@ function searchInput(G, idx, m) {
   // 投げられたら：見えてから投げ抜け（遅れが投げ抜けの受付より長ければ間に合わない）
   if (me.st === 'thrown') {
     m.plan = null
-    if (me.t >= d && SEARCH.tech) { out.a = 1; out.s = 1 }
+    if (!m.techAs) {
+      const win = foe.mv && foe.mv.tech || 5
+      m.techAs = d < win || cpuRand(m) < SEARCH.techRead ? 'tech' : 'no'
+    }
+    if (m.techAs === 'tech' && me.t >= Math.min(d, 1)) { out.a = 1; out.s = 1 }
   } else {
+    m.techAs = null
     // 食らったり、ガードさせられたら、今の動きはやめる
     if (m.plan && (me.st === 'hit' || me.st === 'block' || me.st === 'airhit' || me.st === 'down' || me.st === 'parried')) m.plan = null
     if (m.plan && m.k0 >= m.plan.len) m.plan = null
@@ -263,7 +278,7 @@ function searchInput(G, idx, m) {
       m.plan = decide(G, idx, m, root, pre); m.k0 = 0
     }
     if (m.plan && m.k0 < m.plan.len) out = absInput(m.plan.f(m.k0, me, G), me, foe)
-    else out = absInput(guardRel(me, foe), me, foe)
+    else out = absInput(guardRel(me, m.ring[0].p[1 - idx]), me, foe) // 段は、見えている（遅れた）相手から決める
     if (m.plan) m.k0++
   }
   m.sent.push(out)
@@ -308,10 +323,12 @@ function benchMatch(c1, c2, who, seed) {
   r.result = G.result; r.ms = Math.round(performance.now() - t0)
   return r
 }
-const searchSide = (seed, delay) => { const m = makeSearchCpu(seed, delay); return (G, i) => cpuInput(G, i, m) }
+const searchSide = (seed, delay) => { const m = makeSearchCpu(seed, delay); const f = (G, i) => cpuInput(G, i, m); f.m = m; return f }
+const addPicks = (to, ch, m) => { if (!m || !m.stats) return; for (const [k, v] of Object.entries(m.stats)) to[ch + ':' + k] = (to[ch + ':' + k] || 0) + v }
 function runBench(spec) {
-  const [kind, ds, ns] = spec.split('.')
+  const [kind, ds, ns, ts] = spec.split('.')
   const delay = +ds || 0, n = +ns || 2
+  if (ts !== undefined) SEARCH.techRead = +ts / 100 // 4 つめ：投げ抜けを読む割合（%）
   const CH = ['shen', 'olaf', 'thresh'], out = { kind, delay, n, rows: {} }
   let ms = 0, games = 0
   const add = r => { ms += r.ms; games++ }
@@ -330,7 +347,7 @@ function runBench(spec) {
   if (kind === 'hard' || kind === 'max') {
     for (const a of CH) for (const b of CH) {
       if (kind === 'max' && CH.indexOf(b) < CH.indexOf(a)) continue
-      const S = { w: 0, l: 0, d: 0, rounds: 0, timeups: 0, hits: {} }
+      const S = { w: 0, l: 0, d: 0, rounds: 0, timeups: 0, hits: {}, picks: {} }
       for (let s = 1; s <= n; s++) {
         const side = s % 2 // 左右を入れ替える
         const A = searchSide(s * 5 + 2, delay)
@@ -339,12 +356,14 @@ function runBench(spec) {
         const ai = side ? 1 : 0
         if (r.result === ai) S.w++; else if (r.result === 1 - ai) S.l++; else S.d++
         S.rounds += r.rounds; S.timeups += r.timeups
+        addPicks(S.picks, a, A.m); addPicks(S.picks, b, B.m)
         for (const [k, v] of Object.entries(r.hits[ai])) S.hits[a + ':' + k] = (S.hits[a + ':' + k] || 0) + v
         for (const [k, v] of Object.entries(r.hits[1 - ai])) S.hits[b + ':' + k] = (S.hits[b + ':' + k] || 0) + v
       }
       out.rows[`${a} vs ${b}`] = S
     }
   }
+  out.techRead = SEARCH.techRead
   out.games = games; out.msPerGame = Math.round(ms / Math.max(1, games))
   return out
 }
