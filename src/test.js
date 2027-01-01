@@ -106,6 +106,7 @@ function runTests() {
   olafTests(check)
   threshTests(check)
   searchTests(check)
+  changeTests(check)
   // 空中で食らうとダウン
   {
     const G = testGame(); place(G, 300, 345)
@@ -343,16 +344,32 @@ function skillTests(check) {
   // 11. 空中ダッシュは1回のジャンプで1回。着地で戻る
   {
     const G = testGame(); place(G, 200, 600)
-    const ev = runSim(G, 140, f => ({ u: f < 3 || (f >= 70 && f < 73) ? 1 : 0, s: f === 12 || f === 34 || f === 84 ? 1 : 0 }), () => ({}))
+    const k = f => f === 12 || f === 34 || f === 84 ? 1 : 0
+    const ev = runSim(G, 140, f => ({ u: f < 3 || (f >= 70 && f < 73) ? 1 : 0, s: k(f), r: k(f) }), () => ({}))
     const dashes = ev.filter(e => e.k === 'dash' && e.p === 0).map(e => e.f)
     check('air dash once per jump', dashes.length === 2 && dashes[0] < 20 && dashes[1] > 80, { dashes })
+  }
+  // 11b. 空中の N スキルは空中当身、真上・真下のスキルは何も出ない。空中ダッシュのあとは空中攻撃が出せる
+  {
+    const first = (extra, later) => {
+      const G = testGame(); place(G, 200, 600)
+      const ids = []
+      runSim(G, 90, f => ({ u: f < 3 ? 1 : 0, s: f === 12 ? 1 : 0, ...(f === 12 ? extra : {}), ...(later ? later(f) : {}) }), () => ({}), G => {
+        const p = G.p[0]; if (p.st === 'atk' && ids[ids.length - 1] !== p.mv.id) ids.push(p.mv.id); return false
+      })
+      return ids.join()
+    }
+    check('air N skill -> air parry', first({}) === 'airParry', { ids: first({}) })
+    check('air up / down skill -> nothing', first({ u: 1 }) === '' && first({ d: 1 }) === '', { up: first({ u: 1 }), down: first({ d: 1 }) })
+    const after = first({ r: 1 }, f => ({ a: f === 34 ? 1 : 0 }))
+    check('air dash, then air attack (no recovery)', after === 'airDash,airSlash', { ids: after })
   }
   // 12. 空中当身は対空を取って、追いかけて斬る
   {
     let ok = false, info = {}
     for (let aa = 10; aa < 40 && !ok; aa++) for (const dist of [140, 170, 200]) {
       const G = testGame(); place(G, 300, 300 + dist)
-      const ev = runSim(G, 140, f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, s: f === 10 || f === 16 ? 1 : 0 }), f => ({ r: 1, a: f === aa ? 1 : 0 }))
+      const ev = runSim(G, 140, f => ({ u: f < 3 ? 1 : 0, r: f < 8 || f === 10 ? 1 : 0, s: f === 10 || f === 16 ? 1 : 0 }), f => ({ r: 1, a: f === aa ? 1 : 0 }))
       if (ev.some(e => e.k === 'parry' && e.p === 0) && ev.some(e => e.k === 'hit' && e.p === 1)) { ok = true; info = { aa, dist }; break }
     }
     check('air parry catches anti-air', ok, info)
@@ -400,21 +417,46 @@ function skillTests(check) {
     runSim(G, 30, f => ({ s: f < 14 ? 1 : 0, a: f === 10 ? 1 : 0 }), () => ({}), G => { if (G.p[0].mv) ids.add(G.p[0].mv.id); return false })
     check('parry, K held + J -> grab', ids.has('grab'), { ids: [...ids] })
   }
-  // 18. 地上ダッシュは約 200 ドット。空中ダッシュも同じくらい進む
+  // 18. 地上ダッシュは前 240・後ろ 160 ドット。空中ダッシュも同じくらい進む
   {
-    const G = testGame(); place(G, 150, 560)
+    const groundDash = (key, x1, x2, hold = 0) => {
+      const G = testGame(); place(G, x1, x2)
+      const x0 = G.p[0].x
+      runSim(G, 50, f => ({ [key]: f === 0 ? 1 : 0, s: f === 0 || f < hold ? 1 : 0 }), () => ({}))
+      return Math.round(G.p[0].x - x0)
+    }
+    const airDash = (key, x1, x2) => {
+      const H = testGame(); place(H, x1, x2) // 2 人の間は画面の幅より狭く
+      let xs = null, xe = null
+      runSim(H, 80, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0, [key]: f === 10 ? 1 : 0 }), () => ({}), H => {
+        const p = H.p[0]
+        if (p.mv && p.mv.kind === 'airdash') { if (xs === null) xs = p.x; xe = p.x }
+        return false
+      })
+      return Math.round(xe - xs)
+    }
+    const gf = groundDash('r', 150, 560), gb = -groundDash('l', 450, 560), af = airDash('r', 150, 560), ab = -airDash('l', 450, 560)
+    check('dash distances', gf >= 230 && gf <= 250 && gb >= 150 && gb <= 170 && Math.abs(af - gf) <= 25 && Math.abs(ab - gb) <= 25, { gf, gb, af, ab })
+    // K を押したまま走り、離したら止まる。走り出してすぐに離したとき（軽く押した）は、最後まで走る
+    const stop = groundDash('r', 150, 560, 7 + SIM.STOP_GRACE + 3), tap = groundDash('r', 150, 560, 7 + SIM.STOP_GRACE - 1), held = groundDash('r', 150, 560, 40)
+    check('dash: release K to stop, a quick tap still dashes fully', stop >= 60 && stop <= 130 && tap === gf && held === gf, { stop, tap, held })
+    // 止まってすぐ K を押し直すと当身、J でダッシュ斬り
+    const deriv = key => {
+      const G = testGame(); place(G, 150, 700)
+      const ids = new Set()
+      runSim(G, 50, f => ({ r: f === 0 ? 1 : 0, s: f < 12 || (key === 's' && f === 13) ? 1 : 0, a: key === 'a' && f === 13 ? 1 : 0 }), () => ({}), G => { if (G.p[0].mv) ids.add(G.p[0].mv.id); return false })
+      return [...ids].join()
+    }
+    check('dash stop, then K -> parry / J -> slash', deriv('s') === 'dash,parryHigh' && deriv('a') === 'dash,dashSlash', { s: deriv('s'), a: deriv('a') })
+  }
+  // 18b. 左右を同時に押したら止まる（歩かない。ガードにもならない）
+  {
+    const G = testGame(); place(G, 300, 500)
     const x0 = G.p[0].x
-    runSim(G, 50, f => (f === 0 ? { r: 1, s: 1 } : {}), () => ({}))
-    const ground = Math.round(G.p[0].x - x0)
-    const H = testGame(); place(H, 150, 560)
-    let xs = null, xe = null
-    runSim(H, 80, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }), () => ({}), H => {
-      const p = H.p[0]
-      if (p.mv && p.mv.kind === 'airdash') { if (xs === null) xs = p.x; xe = p.x }
-      return false
-    })
-    const air = Math.round(xe - xs)
-    check('dash distances', ground >= 180 && ground <= 215 && Math.abs(air - ground) <= 25, { ground, air })
+    runSim(G, 30, () => ({ l: 1, r: 1 }), () => ({}))
+    const H = testGame(); place(H, 300, 400)
+    const ev = runSim(H, 40, () => ({ l: 1, r: 1 }), f => ({ a: f === 1 ? 1 : 0 }))
+    check('left + right = neutral (no walk, no guard)', G.p[0].x === x0 && ev.some(e => e.k === 'hit' && e.p === 0), { dx: G.p[0].x - x0 })
   }
   // 19. 同じフレームの相打ちで両方倒れたら、両方に1本
   {
@@ -615,7 +657,7 @@ function olafTests(check) {
     check('axe does not break a throw', tried > 0 && bad === 0, { tried, bad })
   }
   // 3. タメ：41 フレームでは溜まらない、42 フレームで溜まる
-  for (const [k, back, down] of [[40, 'tossArc', 'tossArc'], [41, 'rush', 'leap']]) {
+  for (const [k, back, down] of [[40, 'tossArc', 'tossShort'], [41, 'rush', 'leap']]) {
     const G1 = testGame(1, 'olaf', 'shen'); place(G1, 400, 700)
     const a = firstMove(G1, 0, f => ({ l: 1, s: f === k ? 1 : 0 }), () => ({}), k + 4)
     const G2 = testGame(1, 'olaf', 'shen'); place(G2, 300, 700)
@@ -827,6 +869,93 @@ function olafTests(check) {
 }
 
 // ---- スレッシュ ----
+// ---- 2027-01-02 の修正（投げる向き・オラフの突進と白い体力・スレッシュのゲージなど）----
+function changeTests(check) {
+  // 1. 投げる向き：押している向きへ投げる。何も押さなければ、その投げのふつうの向き
+  {
+    const side = (ch, hold) => {
+      const G = testGame(1, ch, 'shen'); place(G, 300, 370)
+      runSim(G, 90, f => ({ a: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0, ...(f > 1 ? hold : {}) }), () => ({}))
+      return G.p[1].st === 'down' ? Math.sign(G.p[1].x - G.p[0].x) : 0
+    }
+    const r = { shenN: side('shen', {}), shenB: side('shen', { l: 1 }), threshN: side('thresh', {}), threshF: side('thresh', { r: 1 }), olafB: side('olaf', { l: 1 }) }
+    check('throw goes the way you hold (none = usual way)', r.shenN === 1 && r.shenB === -1 && r.threshN === -1 && r.threshF === 1 && r.olafB === -1, r)
+    // 背中が壁でも、後ろへ投げた相手は画面に収まる
+    let maxOut = 0
+    const G = testGame(1, 'shen', 'shen'); place(G, SIM.WALL + 5, SIM.WALL + 75)
+    runSim(G, 90, f => ({ a: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0, l: f > 1 ? 1 : 0 }), () => ({}), G => { for (const p of G.p) maxOut = Math.max(maxOut, SIM.WALL - p.x, p.x - (SIM.STAGE - SIM.WALL)); return false })
+    check('back throw with your back to the wall stays on screen', maxOut <= 0 && G.p[1].st === 'down' && G.p[1].hp === SIM.HP - 120, { maxOut, hp: G.p[1].hp })
+  }
+  // 2. オラフの突進：K を離すと止まる。叩きつけのダメージは走った距離で増える。J を押していれば投げ
+  {
+    const O = CHARS.olaf.moves.rush
+    const rush = (dist, sHold, extra = () => ({})) => {
+      const G = testGame(1, 'olaf', 'shen'); place(G, SIM.WALL, SIM.WALL + dist) // 溜める間に後ろへ歩くので、壁から
+      const x0 = G.p[0].x
+      const ev = runSim(G, 140, f => ({ l: f <= 44 ? 1 : 0, s: f === 44 || (f > 44 && f < 44 + sHold) ? 1 : 0, ...extra(f) }), () => ({}))
+      return { dx: Math.round(G.p[0].x - x0), hp: G.p[1].hp, ev }
+    }
+    const full = rush(420, 1), stop = rush(420, O.moveFrom + SIM.STOP_GRACE + 6)
+    check('olaf rush: longer, and release K to stop', full.dx >= 255 && full.dx <= 275 && stop.dx > 20 && stop.dx < 100, { full: full.dx, stop: stop.dx })
+    const near = rush(150, 1), far = rush(330, 1)
+    const dn = (SIM.HP - near.hp) / 10, df = (SIM.HP - far.hp) / 10
+    check('olaf rush damage grows with distance (10..16)', dn >= O.dmg[0] && df <= O.dmg[1] && df > dn, { near: dn, far: df })
+    const gr = rush(330, 1, f => ({ a: f >= 52 ? 1 : 0 }))
+    check('olaf rush + J -> throw at the smash range', gr.ev.some(e => e.k === 'grab' && e.p === 1) && gr.hp === SIM.HP - 140, { hp: gr.hp, ks: [...new Set(gr.ev.map(e => e.k))] })
+  }
+  // 3. オラフの下スキル（溜めなし）は、山なりより手前に落ちる
+  {
+    const land = key => {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 100, 700)
+      let last = null
+      runSim(G, 120, f => ({ [key]: f <= 2 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), G => { if (G.proj[0]) last = G.proj[0].x; return false })
+      return Math.round(last - 100)
+    }
+    const arc = land('l'), short = land('d')
+    check('olaf down skill: a shorter lob', short > 60 && short < arc - 40, { arc, short })
+  }
+  // 4. オラフの跳び込み：上がりが速い。地上の相手に上がりが当たれば、どの間合いでも下りまで当たる（合わせて 14）
+  {
+    const res = []
+    for (const dist of [20, 35, 50, 65]) {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 300, 300 + dist)
+      let apex = -1
+      runSim(G, 120, f => ({ d: f <= 44 ? 1 : 0, s: f === 44 ? 1 : 0 }), () => ({}), G => { if (apex < 0 && G.p[0].leapPh === 'apex') apex = G.p[0].apexT - CHARS.olaf.moves.leap.crouch; return false })
+      res.push({ dist, dmg: (SIM.HP - G.p[1].hp) / 10, rise: apex })
+    }
+    check('olaf leap: fast rise, rise hit always leads to the dive', res.every(r => r.dmg === 14 || r.dmg === 0) && res.some(r => r.dmg === 14) && res.every(r => r.rise <= 18), { res })
+  }
+  // 5. オラフの白い体力
+  {
+    const G = testGame(1, 'olaf', 'shen'); const o = G.p[0], s = G.p[1]
+    o.hp = 500; dealDamage(G, o, 100)
+    const w1 = o.white // 100 × 0.5 = 50
+    dealDamage(G, s, 30)
+    const hp2 = o.hp, w2 = o.white // 30 戻る
+    for (let f = 0; f < 60; f++) { step(G, {}, {}); G.ev.length = 0 }
+    const w3 = o.white
+    const H = testGame(1, 'olaf', 'shen'); H.p[0].hp = 990; dealDamage(H, H.p[0], 100)
+    check('olaf white health: gain, heal by hitting, fade 1 per second', w1 === 50 && hp2 === 430 && w2 === 20 && w3 === 10 && H.p[0].white === 1, { w1, hp2, w2, w3, cap: H.p[0].white })
+  }
+  // 6. スレッシュ：下 K はゲージがあれば使って間合いが延びる
+  {
+    const cg = (dist, gauge) => {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 300, 300 + dist); G.p[0].gauge = gauge
+      const ev = runSim(G, 60, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}))
+      return { got: ev.some(e => e.k === 'grab' && e.p === 1), g: G.p[0].gauge }
+    }
+    const a = cg(150, 0), b = cg(150, 40), c = cg(190, 80), d = cg(190, 40)
+    check('thresh command grab: gauge extends range and is used', !a.got && b.got && b.g === 0 && c.got && !d.got, { a, b, c, d })
+  }
+  // 7. スレッシュ：J の攻撃が当たるとゲージ +8（ガードでは増えない）
+  {
+    const g = guard => { const G = testGame(1, 'thresh', 'shen'); place(G, 300, 370); runSim(G, 30, f => ({ a: f === 1 ? 1 : 0 }), () => guard); return G.p[0].gauge }
+    check('thresh J hit adds gauge, block does not', g({}) === 8 && g(GUARD.stand) === 0, { hit: g({}), block: g(GUARD.stand) })
+  }
+  // 8. シェンの当身の空振りの隙は 28
+  check('shen parry whiff recovery 28', CHARS.shen.moves.parryHigh.total - CHARS.shen.moves.parryHigh.startup - CHARS.shen.moves.parryHigh.active === 28 && CHARS.shen.moves.parryLow.dur[2] === 28, {})
+}
+
 // ---- 先を読む CPU（search.js）----
 function searchTests(check) {
   // 1. 写した状態から、同じ入力で進めると、元と全く同じになる（全部の組み合わせ、いろいろなフレームで）
@@ -974,7 +1103,7 @@ function threshTests(check) {
     check('thresh spin re-hits after 20 frames', hits.length >= 2 && hits[1] - hits[0] >= CHARS.thresh.moves.spin.rehit, { hits })
     // 頭の上に来たオラフの山なりの斧を撃ち落とす
     const H = testGame(1, 'thresh', 'olaf'); place(H, 300, 560)
-    const ev = runSim(H, 120, f => ({ s: f >= 1 ? 1 : 0 }), f => ({ d: f <= 2 ? 1 : 0, s: f === 1 ? 1 : 0 }))
+    const ev = runSim(H, 120, f => ({ s: f >= 1 ? 1 : 0 }), f => ({ r: f <= 2 ? 1 : 0, s: f === 1 ? 1 : 0 }))
     check('thresh spin shoots down a lobbed axe', ev.some(e => e.k === 'clash' && e.src === 'shoot' && e.p === 0) && H.p[0].hp === SIM.HP, { hp: H.p[0].hp, ks: [...new Set(ev.map(e => e.k + (e.src || '')))] })
   }
   // 4. 鎖を伸ばす
@@ -1023,10 +1152,10 @@ function threshTests(check) {
     check('thresh chain: parried at long range, counter reaches', ev.some(e => e.k === 'parry') && G.p[0].hp < SIM.HP && near !== null && near < 130, { near, hp: G.p[0].hp })
   }
   {
-    // 届く距離の境目：鎖は体から 260、フックは 220 まで（相手の体の幅のぶん、少し遠くまで当たる）
-    const reachOf = dir => { let best = 0; for (let d = 200; d <= 340; d += 5) { const G = testGame(1, 'thresh', 'shen'); place(G, 100, 100 + d); G.p[0].gauge = 40; const ev = runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, [dir]: f === 1 ? 1 : 0 }), () => ({})); if (ev.some(e => e.k === 'hit' && e.p === 1)) best = d } return best }
-    const rc = reachOf('r'), rh = reachOf('l'), T = CHARS.thresh.moves
-    check('thresh chain/hook reach from the body = tip (+ foe width)', rc > T.chainThrow.tip && rc <= T.chainThrow.tip + 45 && rh > T.hookThrow.tip && rh <= T.hookThrow.tip + 45, { rc, rh })
+    // 届く距離の境目：鎖は体から 260、フックは 2 ストックで 220・1 ストックで 147 まで（相手の体の幅のぶん、少し遠くまで当たる）
+    const reachOf = (dir, g) => { let best = 0; for (let d = 100; d <= 340; d += 5) { const G = testGame(1, 'thresh', 'shen'); place(G, 100, 100 + d); G.p[0].gauge = g; const ev = runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, [dir]: f === 1 ? 1 : 0 }), () => ({})); if (ev.some(e => e.k === 'hit' && e.p === 1)) best = d } return best }
+    const rc = reachOf('r', 40), rh1 = reachOf('l', 40), rh2 = reachOf('l', 80), T = CHARS.thresh.moves, [t1, t2] = T.hookThrow.tipLv
+    check('thresh chain/hook reach from the body = tip (+ foe width)', rc > T.chainThrow.tip && rc <= T.chainThrow.tip + 45 && rh1 > t1 && rh1 <= t1 + 45 && rh2 > t2 && rh2 <= t2 + 45, { rc, rh1, rh2 })
   }
   // 5. フック
   const hookAt = (dist, f2, vs = 'shen', gauge = 40) => {
@@ -1040,19 +1169,25 @@ function threshTests(check) {
     return { got, adv: tD - tA, d: Math.abs(G.p[0].x - G.p[1].x), hp: G.p[1].hp, ev }
   }
   {
-    const h = hookAt(200, () => ({})), b = hookAt(200, () => ({ r: 1 }))
+    const h = hookAt(130, () => ({})), b = hookAt(130, () => ({ r: 1 }))
     check('thresh hook hits: pulls in, +8', h.got === 'hit' && h.adv === CHARS.thresh.moves.hookThrow.adv && h.d <= 75 && h.hp === SIM.HP - 50, h)
     check('thresh hook blocked: still pulls, +4, chip', b.got === 'block' && b.adv === CHARS.thresh.moves.hookThrow.blockAdv && b.d <= 75 && b.hp === SIM.HP - 5, b)
   }
   {
     // 当身では取れない。シェンのダッシュはすり抜ける
-    const p = hookAt(200, f => ({ s: f >= 2 && f < 40 ? 1 : 0 }))
+    const p = hookAt(130, f => ({ s: f >= 2 && f < 40 ? 1 : 0 }))
     check('thresh hook: parry does not catch', p.got === 'hit' && !p.ev.some(e => e.k === 'parry'), { got: p.got })
     let ok = null
-    for (let df = 4; df < 30 && !ok; df++) {
-      const G = testGame(1, 'thresh', 'shen'); place(G, 250, 470); G.p[0].gauge = 40
-      const ev = runSim(G, 80, f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }), f => ({ l: f === df ? 1 : 0, s: f === df ? 1 : 0 }))
-      if (ev.some(e => e.k === 'dash' && e.p === 1 && e.f > 14) && !ev.some(e => e.p === 1 && e.src === 'hook')) ok = { df }
+    // フックが伸びている間にダッシュで進んでいて、当たらなかった
+    for (let df = 2; df < 30 && !ok; df++) {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 250, 390); G.p[0].gauge = 40
+      let over = 0
+      const ev = runSim(G, 80, f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }), f => ({ l: f === df ? 1 : 0, s: f === df ? 1 : 0 }), G => {
+        const c = G.p[0].chain, q = G.p[1]
+        if (c && c.ph === 'out' && c.len > 0 && passesAxes(q)) over++
+        return false
+      })
+      if (over > 0 && !ev.some(e => e.p === 1 && e.src === 'hook')) ok = { df, over }
     }
     check('thresh hook: Shen dash passes through', !!ok, ok || {})
   }
@@ -1060,7 +1195,7 @@ function threshTests(check) {
     // 跳んでいる相手にフック：地上へ下ろして、動けるようになる（固まらない）
     let got = null
     for (let jf = 1; jf < 20 && !got; jf += 2) {
-      const G = testGame(1, 'thresh', 'shen'); place(G, 250, 450); G.p[0].gauge = 40
+      const G = testGame(1, 'thresh', 'shen'); place(G, 250, 380); G.p[0].gauge = 40
       let hit = false, tA = -1, tD = -1
       runSim(G, 160, f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }), f => ({ u: f === jf ? 1 : 0 }), (G, ev) => {
         if (!hit && ev.some(e => e.src === 'hook' && e.k === 'hit' && e.p === 1)) { hit = G.p[1].y > 0 ? 'air' : 'ground' }
@@ -1112,8 +1247,23 @@ function threshTests(check) {
     check('thresh air hook: back ~150', back.ids === 'airHook' && back.dx < -150 && back.dx > -200, { ids: back.ids, dx: back.dx })
     const twice = hookJump(300, 700, f => ({ u: f < 3 ? 1 : 0, s: f === 12 || f === 40 ? 1 : 0 }))
     check('thresh air hook once per jump', twice.ids === 'airHook', { ids: twice.ids })
-    const esc = hookJump(SIM.WALL, SIM.WALL + 80, f => ({ u: f < 3 ? 1 : 0, s: f === 10 ? 1 : 0 }))
-    check('thresh air hook escapes the corner over the foe', esc.G.p[0].x > esc.G.p[1].x, { x: [esc.G.p[0].x, esc.G.p[1].x] })
+    // 当たったら：ダメージ 6、スレッシュは動かない。空中の相手は足から着地（ダウンしない）
+    const air = hookJump(300, 420, f => ({ u: f < 3 ? 1 : 0, s: f === 16 ? 1 : 0 }), f => ({ u: f < 3 ? 1 : 0 }))
+    const airHit = air.ev.some(e => e.src === 'airHook' && e.k === 'hit' && e.p === 1)
+    check('thresh air hook hits an air foe: damage, no move, no knockdown', airHit && air.G.p[1].hp === SIM.HP - 60 && Math.abs(air.dx) < 5 && !air.ev.some(e => e.k === 'thud'), { airHit, hp: air.G.p[1].hp, dx: air.dx })
+    // 地上の相手に当たったら、スレッシュが着地して動けるのと、相手が動けるのは、相手が 2 フレーム遅い（連続技にならない）
+    let gr = null
+    for (let sf = 5; sf <= 9 && !gr; sf++) {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 300, 400)
+      let hit = false, tA = -1, tD = -1
+      runSim(G, 120, f => ({ u: f < 3 ? 1 : 0, s: f === sf ? 1 : 0 }), () => ({}), (G, ev) => {
+        if (!hit && ev.some(e => e.src === 'airHook' && e.k === 'hit' && e.p === 1)) hit = true
+        if (hit && G.stop === 0) { if (tA < 0 && canAct(G.p[0])) tA = G.f; if (tD < 0 && canAct(G.p[1])) tD = G.f }
+        return tA >= 0 && tD >= 0
+      })
+      if (hit) gr = { sf, adv: tD - tA }
+    }
+    check('thresh air hook on a grounded foe: +2 after landing', gr && gr.adv === CHARS.thresh.moves.airHook.hitAdv, gr || {})
     // 鎖に攻撃が当たると止まって落ちる（オラフの対空の振り上げで試す）
     let stop = null
     for (let af = 4; af < 24 && !stop; af++) for (const x2 of [380, 420, 460]) {

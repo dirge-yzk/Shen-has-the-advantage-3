@@ -368,7 +368,7 @@ function chainVis(G, p) {
     const [hx, hy] = from(m.hands[0]), end = m.startup + m.active
     const k = t < m.startup ? t / m.startup : t < end ? 1 : Math.max(0, 1 - (t - end) / 10)
     if (k <= 0) return null
-    const len = (m.range - m.hands[0][0]) * k
+    const len = (grabRange(p, m) - m.hands[0][0]) * k
     return { x0: hx, y0: hy, x1: hx + f * len, y1: hy }
   }
   if (m.kind === 'throw' && p.c.moves.chainGrab && m.sheet === p.c.moves.chainGrab.sheet) {
@@ -472,6 +472,11 @@ function drawHud(ctx, G) {
     const w = Math.ceil(bw * r)
     ctx.fillRect(i ? x + bw - w : x, y, w, 8)
     ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(i ? x + bw - w : x, y, w, 2)
+    // オラフの白い体力（体力のすぐ先に白く）
+    if (p.white > 0) {
+      const ww = Math.max(1, Math.round(bw * p.white / SIM.HP))
+      ctx.fillStyle = '#f2eef8'; ctx.fillRect(i ? x + bw - w - ww : x + w, y, ww, 8)
+    }
     txt(ctx, p.c.name + (G.p[0].ch === G.p[1].ch ? (i ? ' 2' : ' 1') : ''), i ? x + bw : x, y + 17, { align: i ? 'right' : 'left', size: 10 })
     txt(ctx, String(Math.ceil(p.hp / 10)), i ? x : x + bw, y + 17, { align: i ? 'left' : 'right', size: 9, color: '#ffe9a8' })
     // スレッシュの鎖のゲージ（半分の所に目盛り）

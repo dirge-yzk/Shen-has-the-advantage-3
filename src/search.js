@@ -54,13 +54,23 @@ const MACROS = {
   dashGrab: { len: 14, f: k => (k === 0 ? { f: 1, s: 1 } : press(k, 12, { a: 1, s: 1 })) },
   dashThrough: { len: 30, f: k => (k === 0 ? { f: 1, s: 1 } : {}) },
   dashBack: { len: 20, f: k => (k === 0 ? { b: 1, s: 1 } : {}) },
+  // K を押したまま走り、走り出して 3 フレームで離して止まる（そのあと押し直して当身・J+K でつかみ）
+  dashStop: { len: 16, f: k => (k < 10 ? { ...(k === 0 ? { f: 1 } : {}), s: 1 } : {}) },
+  dashStopGrab: { len: 16, f: k => (k < 10 ? { ...(k === 0 ? { f: 1 } : {}), s: 1 } : press(k, 11, { a: 1, s: 1 })) },
+  dashStopParry: { len: 30, f: k => (k < 10 ? { ...(k === 0 ? { f: 1 } : {}), s: 1 } : k >= 11 && k < 30 ? { s: 1 } : {}) },
+  jumpParry: { len: 30, f: k => (k < 5 ? { u: 1, f: 1 } : k >= 12 && k < 26 ? { s: 1 } : {}) },
+  jumpDashSlash: { len: 30, f: k => (k < 5 ? { u: 1, f: 1 } : k === 10 ? { f: 1, s: 1 } : press(k, 16, { a: 1 })) },
+  jumpDash: { len: 34, f: k => (k < 5 ? { u: 1, f: 1 } : k === 10 ? { f: 1, s: 1 } : press(k, 30, { a: 1 })) },
   // オラフ
   tossStraight: { len: 2, f: k => (k === 0 ? { f: 1, s: 1 } : {}) },
   tossHold: { len: 22, f: k => (k < 20 ? { s: 1, ...(k === 0 ? { f: 1 } : {}) } : {}) },
-  tossArc: { len: 2, f: k => (k === 0 ? { d: 1, s: 1 } : { d: 1 }) },
+  tossArc: { len: 2, f: k => (k === 0 ? { b: 1, s: 1 } : { b: 1 }) },
+  tossShort: { len: 2, f: k => (k === 0 ? { d: 1, s: 1 } : { d: 1 }) },
   rushCharge: { len: 46, f: k => (k < 44 ? { b: 1 } : { b: 1, s: 1 }) },
   leapCharge: { len: 46, f: k => (k < 44 ? { d: 1 } : { d: 1, s: 1 }) },
   rushNow: { len: 2, f: () => ({ b: 1, s: 1 }) },
+  rushGrabNow: { len: 50, f: k => (k < 2 ? { b: 1, s: 1 } : k >= 6 ? { a: 1 } : {}) }, // 叩きつけの地点で J を押していれば投げ
+  rushStopNow: { len: 20, f: k => (k < 16 ? { ...(k < 2 ? { b: 1 } : {}), s: 1 } : {}) }, // 走って K を離して止まる
   leapNow: { len: 2, f: () => ({ d: 1, s: 1 }) },
   // スレッシュ（鎖回しは K を押し続け、離すフレームの向きで出し分ける）
   spinHalfChain: { len: 43, f: k => (k < 42 ? { s: 1 } : { f: 1 }) },
@@ -72,21 +82,24 @@ const MACROS = {
   chainNow: { len: 2, f: k => (k === 0 ? { f: 1, s: 1 } : {}) },
   hookNow: { len: 2, f: k => (k === 0 ? { b: 1, s: 1 } : {}) },
   chainGrab: { len: 2, f: k => (k === 0 ? { d: 1, s: 1 } : {}) },
+  jumpHook: { len: 34, f: k => (k < 5 ? { u: 1, f: 1 } : press(k, 12, { f: 1, s: 1 })) }, // 空中で真横へフック
+  jumpHookUp: { len: 34, f: k => (k < 5 ? { u: 1 } : press(k, 14, { s: 1 })) },
+  jumpHookB: { len: 34, f: k => (k < 5 ? { u: 1, b: 1 } : press(k, 12, { b: 1, s: 1 })) },
 }
 for (const [id, m] of Object.entries(MACROS)) m.id = id
 
 // キャラごとの候補。me は動ける時の自分（ゲージや溜めで、出せる物を変える）
 function myMacros(me, G) {
   const L = ['wait', 'guard', 'guardLow', 'walkF', 'walkF16', 'N', 'F', 'B', 'D', 'grab', 'jumpF', 'jumpFa6', 'jumpFa14', 'jumpFa22', 'jumpUa8', 'jumpBa8']
-  if (me.ch === 'shen') L.push('parryH', 'parryL', 'dashSlash', 'dashGrab', 'dashThrough', 'dashBack')
+  if (me.ch === 'shen') L.push('parryH', 'parryL', 'dashSlash', 'dashGrab', 'dashThrough', 'dashBack', 'dashStop', 'dashStopGrab', 'dashStopParry', 'jumpParry', 'jumpDashSlash', 'jumpDash')
   if (me.ch === 'olaf') {
-    L.push('tossStraight', 'tossHold', 'tossArc', 'rushCharge', 'leapCharge')
+    L.push('tossStraight', 'tossHold', 'tossArc', 'tossShort', 'rushCharge', 'leapCharge')
     const back = me.face > 0 ? me.chg.l : me.chg.r
-    if (back >= SIM.CHARGE - 1) L.push('rushNow')
+    if (back >= SIM.CHARGE - 1) L.push('rushNow', 'rushGrabNow', 'rushStopNow')
     if (me.chg.d >= SIM.CHARGE - 1) L.push('leapNow')
   }
   if (me.ch === 'thresh') {
-    L.push('spinHalfChain', 'spinHalfHook', 'spinHalfKeep', 'spinFullChain', 'spinFullHook', 'spinTap', 'chainGrab')
+    L.push('spinHalfChain', 'spinHalfHook', 'spinHalfKeep', 'spinFullChain', 'spinFullHook', 'spinTap', 'chainGrab', 'jumpHook', 'jumpHookUp', 'jumpHookB')
     if (me.gauge >= SIM.GAUGE_HALF) L.push('chainNow', 'hookNow')
   }
   return L.map(id => MACROS[id])
@@ -95,15 +108,15 @@ function myMacros(me, G) {
 // 相手の溜めやゲージは、見えている状態から分かる
 function foeMacros(foe) {
   const L = ['wait', 'guard', 'guardLow', 'walkF', 'N', 'F', 'D', 'grab', 'jumpFa6', 'jumpFa14', 'jumpUa8']
-  if (foe.ch === 'shen') L.push('parryH', 'parryL', 'dashSlash', 'dashGrab')
+  if (foe.ch === 'shen') L.push('parryH', 'parryL', 'dashSlash', 'dashGrab', 'jumpParry')
   if (foe.ch === 'olaf') {
     L.push('tossStraight', 'tossArc')
     const back = foe.face > 0 ? foe.chg.l : foe.chg.r
-    if (back >= SIM.CHARGE - 12) L.push('rushNow')
+    if (back >= SIM.CHARGE - 12) L.push('rushNow', 'rushGrabNow')
     if (foe.chg.d >= SIM.CHARGE - 12) L.push('leapNow')
   }
   if (foe.ch === 'thresh') {
-    L.push('spinHalfChain', 'spinHalfHook', 'chainGrab')
+    L.push('spinHalfChain', 'spinHalfHook', 'chainGrab', 'jumpHook')
     if (foe.gauge >= SIM.GAUGE_HALF) L.push('chainNow', 'hookNow')
   }
   return L.map(id => MACROS[id])
@@ -151,7 +164,7 @@ function evalState(S, i, hp0) {
   const adv = Math.max(-25, Math.min(25, busy(foe) - busy(me)))
   v += adv * 3
   v += Math.max(-20, Math.min(20, (wallDist(me) - wallDist(foe)) * .12))
-  const res = p => (p.ch === 'thresh' ? p.gauge * .6 : 0) + (p.ch === 'olaf' ? Math.min(SIM.CHARGE, Math.max(p.chg.l, p.chg.r, p.chg.d)) * .25 : 0)
+  const res = p => (p.ch === 'thresh' ? p.gauge * .6 : 0) + (p.ch === 'olaf' ? Math.min(SIM.CHARGE, Math.max(p.chg.l, p.chg.r, p.chg.d)) * .25 : 0) + (p.c.white ? p.white * .3 : 0)
   v += res(me) - res(foe)
   for (const x of S.proj) v += (x.o === i ? 1 : -1) * 12
   return v
@@ -177,6 +190,9 @@ function rollout(root, i, pre, mine, his, hp0, watch, rec) {
     else if (fs < 0) rf = keep
     else if (f - fs < his.len) rf = absInput(his.f(f - fs, foe, S), foe, me)
     else rf = absInput(guardRel(foe, me), foe, me)
+    // 投げている側は、ふつうの CPU と同じく近い方の壁へ投げる
+    if (isThrowing(me)) ri = throwAim(me)
+    if (isThrowing(foe)) rf = throwAim(foe)
     step(S, i ? rf : ri, i ? ri : rf)
     S.ev.length = 0
     if (f + 1 === watch) rec.key = foeKey(S.p[1 - i])
@@ -280,6 +296,7 @@ function searchInput(G, idx, m) {
     if (m.plan && m.k0 < m.plan.len) out = absInput(m.plan.f(m.k0, me, G), me, foe)
     else out = absInput(guardRel(me, m.ring[0].p[1 - idx]), me, foe) // 段は、見えている（遅れた）相手から決める
     if (m.plan) m.k0++
+    if (isThrowing(me)) out = throwAim(me)
   }
   m.sent.push(out)
   if (m.sent.length > d) m.sent.shift()

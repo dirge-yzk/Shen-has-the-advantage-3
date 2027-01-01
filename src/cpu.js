@@ -89,8 +89,17 @@ function airWatch(G, me, foe, o, m, k, dist, toward, lag) {
   return null
 }
 
+// 投げている CPU は、近い方の壁へ向かって投げる（画面端へ運ぶ）。先を読む CPU の裏の計算でも同じ
+const isThrowing = p => p.st === 'atk' && p.mv && p.mv.kind === 'throw'
+function throwAim(p) {
+  const I = noInput()
+  if (p.x < SIM.STAGE / 2) I.l = 1; else I.r = 1
+  return I
+}
+
 function cpuInput(G, idx, m) {
   if (m.search) return searchInput(G, idx, m) // 先を読む CPU（search.js）
+  if (isThrowing(G.p[idx])) { m.hist.push(snap(G.p[1 - idx])); if (m.hist.length > m.k.delay) m.hist.shift(); return throwAim(G.p[idx]) }
   const me = G.p[idx], foe = G.p[1 - idx], k = m.k
   m.hist.push(snap(foe))
   if (m.hist.length > k.delay) m.hist.shift()
@@ -114,9 +123,11 @@ function cpuInput(G, idx, m) {
   // 山なりは、離す時まで下を押して投げ分ける
   if (me.st === 'atk' && me.mv.kind === 'toss' && me.mv.holdMax) {
     if (me.holdT < (m.tossHold || 0)) { out.s = 1; if (!m.tossArc && m.tossWalk) hold(toward) }
-    if (m.tossArc) out.d = 1
+    if (m.tossArc === 'back') hold(-toward); else if (m.tossArc) out.d = 1
     return out
   }
+  // オラフの突進：ときどき J を押したままにして、叩きつけの代わりに投げる
+  if (me.st === 'atk' && me.mv.kind === 'rush') { if (m.rushGrab && me.t >= 5) out.a = 1; return out }
 
   // スレッシュの鎖回し：決めたゲージまで回し、離すフレームに向きを入れる（前＝鎖を伸ばす、後ろ＝フック）
   if (me.st === 'atk' && me.mv.kind === 'spin') {
@@ -203,7 +214,7 @@ function cpuInput(G, idx, m) {
   if (m.after) {
     const a = m.after; m.after = null
     if (canAct(me)) {
-      if (a === 'rush') { hold(-toward); out.s = 1 } else { out.d = 1; out.s = 1 }
+      if (a === 'rush') { hold(-toward); out.s = 1; m.rushGrab = cpuRand(m) < .35 } else { out.d = 1; out.s = 1 }
       return out
     }
   }
@@ -215,7 +226,8 @@ function cpuInput(G, idx, m) {
         const wall = toward > 0 ? me.x - SIM.WALL : SIM.STAGE - SIM.WALL - me.x
         if (wall < 90 && dist < 200 && cpuRand(m) < .25) { out.s = 1; return out }
       }
-      if (me.ch !== 'thresh' && !me.airDash && dist > 120 && cpuRand(m) < k.airDash) { out.s = 1; return out }
+      // シェンは前を入れて空中ダッシュ（N の K は空中当身になるため）。オラフは空中の斧投げ
+      if (me.ch !== 'thresh' && !me.airDash && dist > 120 && cpuRand(m) < k.airDash) { if (me.ch === 'shen') hold(toward); out.s = 1; return out }
       if (dist < 110 && cpuRand(m) < .15) { out.a = 1; if (cpuRand(m) < .3) out.d = 1 }
     }
     return out
@@ -250,7 +262,13 @@ function cpuInput(G, idx, m) {
       m.tossWalk = cpuRand(m) < .4
       if (m.tossWalk && m.tossHold) m.tossHold += 20 // 歩くときは長めに持つ
       if (!mine('straight') && (dist > 240 || cpuRand(m) < .5)) { m.tossArc = false; hold(toward); out.s = 1; return out }
-      if (!mine('arc')) { m.tossArc = true; out.d = 1; out.s = 1; return out }
+      if (!mine('arc')) {
+        // 山なり：後ろ（遠くへ）か下（手前へ）。後ろが溜まっていると突進になるので、その時は下
+        const back = toward > 0 ? me.chg.l : me.chg.r
+        m.tossArc = back < SIM.CHARGE - 2 && dist > 240 ? 'back' : 'down'
+        if (m.tossArc === 'back') hold(-toward); else out.d = 1
+        out.s = 1; return out
+      }
     }
     // 後ろか下を溜めてから、突進か跳び込み
     if (dist > 110 && dist < 300 && cpuRand(m) < k.charge) {
@@ -266,10 +284,15 @@ function cpuInput(G, idx, m) {
     // 離れていれば鎖を回す。ためたゲージが残っていれば、すぐ使うこともある
     const g = me.gauge
     // ゲージが半分以上あれば、前か後ろ＋K ですぐ出すことが多い
-    if (g >= SIM.GAUGE_HALF && cpuRand(m) < (me.c.cpu.instant ?? .6)) { hold(dist > 200 || cpuRand(m) < .4 ? toward : -toward); out.s = 1; return out }
+    // フックはゲージの段で届く距離が違う（1 ストックは短い）。届かなければ鎖を伸ばす
+    const hookReach = lv => me.c.moves.hookThrow.tipLv[lv - 1] + 20
+    if (g >= SIM.GAUGE_HALF && cpuRand(m) < (me.c.cpu.instant ?? .6)) {
+      const lv = g >= SIM.GAUGE ? 2 : 1
+      hold(dist > hookReach(lv) || cpuRand(m) < .4 ? toward : -toward); out.s = 1; return out
+    }
     m.spinGoal = g >= SIM.GAUGE_HALF && cpuRand(m) < .5 ? g : cpuRand(m) < .6 ? SIM.GAUGE_HALF : SIM.GAUGE
     m.spinWalk = cpuRand(m) < .3
-    m.spinAs = dist > 200 || cpuRand(m) < .5 ? 'chain' : cpuRand(m) < .8 ? 'hook' : null
+    m.spinAs = dist > hookReach(m.spinGoal >= SIM.GAUGE ? 2 : 1) || cpuRand(m) < .5 ? 'chain' : cpuRand(m) < .8 ? 'hook' : null
     out.s = 1
     return out
   }
