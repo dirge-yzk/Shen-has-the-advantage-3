@@ -9,7 +9,7 @@ const SIM = {
   PUSH_HIT: 14, PUSH_BLOCK: 18, PUSH_T: 8,
   BUF: 4, GRAB_WIN: 3, PREJUMP: 4, LAND: 4, DOWN_TIME: 50, WAKE: 18, WAKE_GUARD: 8,
   PARRIED_MAX: 60, TECH_STUN: 14,
-  CHARGE: 42, AXE_HIT: 22, AXE_BLOCK: 16,
+  AIM_GRACE: 4, CHARGE: 42, AXE_HIT: 22, AXE_BLOCK: 16,
 }
 
 const noInput = () => ({ l: 0, r: 0, u: 0, d: 0, a: 0, s: 0 })
@@ -79,7 +79,7 @@ function readButtons(p) {
 function startMove(G, p, id, o) {
   const m = p.c.moves[id]
   p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
-  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.parryFromDash = false; p.leapRise = false
+  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.aimT = 0; p.parryFromDash = false; p.leapRise = false
   if (!m.air) p.vx = 0
   if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
   if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
@@ -252,7 +252,11 @@ function runMove(G, p, o, R) {
           if (o.x !== p.x) p.face = o.x > p.x ? 1 : -1
           const Q = rel(p), d = Q.down ? 0 : Q.fwd ? 1 : Q.back ? -1 : 0
           p.vx = d * p.face * (d > 0 ? m.holdWalk[0] : m.holdWalk[1]); p.walkDir = d
-          p.mv = aim(Q.back || Q.down)
+          // 後ろ・下を離してから 4 フレームは山なりのまま（K と同時に離したつもりで、少し早く離れても山なり）
+          if (Q.back || Q.down) { p.mv = aim(true); p.aimT = SIM.AIM_GRACE }
+          else if (Q.fwd) { p.mv = aim(false); p.aimT = 0 }
+          else if (p.aimT > 0) p.aimT--
+          else p.mv = aim(false)
         } else if (p.holdT > 0) {
           // 離した（または上限）：向きを入れていればその向き、入れていなければ直前の向きで投げる
           if (R.back || R.down) p.mv = aim(true); else if (R.fwd) p.mv = aim(false)

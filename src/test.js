@@ -726,6 +726,9 @@ function olafTests(check) {
       ['hold from down, release N -> straight', f => ({ d: f <= 20 ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'straight'],
       ['hold, release with down -> arc', f => ({ d: f === 15 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
       ['hold down, release both together -> arc', f => ({ d: f >= 20 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
+      ['hold down, lift 1F before K -> arc', f => ({ d: f >= 20 && f <= 13 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
+      ['hold down, lift 2F before K -> arc', f => ({ d: f >= 20 && f <= 12 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
+      ['hold down, lift 6F before K -> straight', f => ({ d: f >= 20 && f <= 8 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'straight'],
       ['hold walking back, release -> arc', f => ({ l: f >= 20 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
       ['hold walking fwd, release -> straight', f => ({ r: f >= 20 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'straight'],
     ]
@@ -738,6 +741,18 @@ function olafTests(check) {
     // 最大 120 フレーム持てる。過ぎたら自動で投げる
     const lim = kindOf(f => ({ s: 1 }), 300)
     check('axe hold limit 120F then auto throw', lim.kind === 'straight' && lim.at >= 130 && lim.at <= 140, lim)
+    // 溜めている間に相手が裏へ回ったら、振り向いて相手の方へ投げる
+    {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 400, 600)
+      let vx = null, face = 0
+      runSim(G, 120, f => ({ s: f <= 50 ? 1 : 0 }), () => ({}), G => {
+        if (G.f === 30) G.p[1].x = G.p[0].x - 150
+        if (G.f === 40) face = G.p[0].face
+        if (vx === null && G.proj.length) vx = G.proj[0].vx
+        return vx !== null
+      })
+      check('olaf turns while holding axe', face === -1 && vx < 0, { face, vx })
+    }
   }
   {
     // 溜めたまま後ろへ歩くと後ろも溜まるので、投げたあとすぐ突進が出る
