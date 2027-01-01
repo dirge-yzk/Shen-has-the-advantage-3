@@ -917,7 +917,7 @@ function changeTests(check) {
   // 4. オラフの跳び込み：上がりが速い。地上の相手に上がりが当たれば、どの間合いでも下りまで当たる（合わせて 14）
   {
     const res = []
-    for (const dist of [20, 35, 50, 65]) {
+    for (const dist of [-20, 20, 50, 80]) { // 裏（-20）と、上がりの判定の端（80）も
       const G = testGame(1, 'olaf', 'shen'); place(G, 300, 300 + dist)
       let apex = -1
       runSim(G, 120, f => ({ d: f <= 44 ? 1 : 0, s: f === 44 ? 1 : 0 }), () => ({}), G => { if (apex < 0 && G.p[0].leapPh === 'apex') apex = G.p[0].apexT - CHARS.olaf.moves.leap.crouch; return false })
@@ -1263,6 +1263,14 @@ function threshTests(check) {
     const air = hookJump(300, 420, f => ({ u: f < 3 ? 1 : 0, s: f === 16 ? 1 : 0 }), f => ({ u: f < 3 ? 1 : 0 }))
     const airHit = air.ev.some(e => e.src === 'airHook' && e.k === 'hit' && e.p === 1)
     check('thresh air hook hits an air foe: damage, no move, no knockdown', airHit && air.G.p[1].hp === SIM.HP - 60 && Math.abs(air.dx) < 5 && !air.ev.some(e => e.k === 'thud'), { airHit, hp: air.G.p[1].hp, dx: air.dx })
+    // 届く距離の境目：伸びきったフレームでも当たる。境目より遠ければ当たらずに移動する
+    let edge = 0
+    for (let d = 150; d <= 300; d += 5) {
+      const e = hookJump(300, 300 + d, f => ({ u: f < 3 ? 1 : 0, s: f === 16 ? 1 : 0 }), f => ({ u: f < 3 ? 1 : 0 }))
+      if (e.ev.some(x => x.src === 'airHook' && x.k === 'hit')) edge = d
+    }
+    const A = CHARS.thresh.moves.airHook, tip = A.from[0] + A.reach
+    check('thresh air hook reaches its full length', edge >= tip && edge <= tip + 45, { edge, tip })
     // 地上の相手に当たったら、スレッシュが着地して動けるのと、相手が動けるのは、相手が 2 フレーム遅い（連続技にならない）
     let gr = null
     for (let sf = 5; sf <= 9 && !gr; sf++) {

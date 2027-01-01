@@ -32,7 +32,7 @@ function newPlayer(ch, idx) {
     buf: 0, sbuf: 0, gbuf: 0, aT: 99, sT: 99,
     airDash: false, helpless: false, wakeT: 99, dashDir: 1, thrownCell: 0, thrownFace: 1, thrownBy: -1,
     chg: { l: 0, r: 0, d: 0 }, armorUsed: false, noDown: false, leapPh: '',
-    gauge: 0, chain: null, pulled: false, grabLv: 0, white: 0, whiteT: 0, dmgOver: 0, dashStop: false, throwTurn: 0,
+    gauge: 0, chain: null, pulled: false, grabLv: 0, white: 0, whiteT: 0, dmgOver: 0, dashStop: false, throwTurn: 0, kHeld: false,
     inp: noInput(), prev: noInput(), calm: 0,
   }
 }
@@ -84,7 +84,7 @@ function startMove(G, p, id, o) {
   const m = p.c.moves[id]
   p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
   p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.aimT = 0; p.parryFromDash = false; p.leapRise = false; p.chain = null; p.spinCd = 0
-  p.grabLv = 0; p.dmgOver = 0; p.dashStop = false; p.throwTurn = 0
+  p.grabLv = 0; p.dmgOver = 0; p.dashStop = false; p.throwTurn = 0; p.kHeld = false
   if (!m.air) p.vx = 0
   if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
   if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
@@ -242,7 +242,7 @@ function runMove(G, p, o, R) {
     }
     case 'dash': {
       // 進んでいる間に K を離すと止まる（離した瞬間だけを見る。走り出してすぐの離しは数えない）
-      if (t >= m.moveFrom + SIM.STOP_GRACE && t < m.moveTo && releasedS(p)) { p.t = m.moveTo; p.dashStop = true }
+      if (t < m.moveTo && kReleased(p, t, m)) { p.t = m.moveTo; p.dashStop = true }
       const moving = p.t >= m.moveFrom && p.t < m.moveTo
       p.vx = moving ? p.dashDir * p.face * dashSpeed(p, m) : 0
       // 止めたあと stopWin フレームは、進んでいる間と同じ派生が出る
@@ -307,7 +307,7 @@ function runMove(G, p, o, R) {
       if (t === 1) p.rushFace = p.face
       p.face = p.rushFace
       // 走っている間に K を離すと、急に止まる（隙 stopRec）
-      if (t >= m.moveFrom + SIM.STOP_GRACE && t < m.moveTo && releasedS(p)) p.t = m.total - m.stopRec
+      if (t < m.moveTo && kReleased(p, t, m)) p.t = m.total - m.stopRec
       const moving = p.t >= m.moveFrom && p.t < m.moveTo
       p.vx = moving ? p.face * m.speed : 0
       const ahead = (o.x - p.x) * p.face
@@ -331,6 +331,13 @@ function runMove(G, p, o, R) {
         // 上がりが当たっていたら、固まった相手の方へ降りる
         if (p.leapRise) p.face = Math.sign(o.x - p.x) || p.face
         p.leapPh = 'dive'; p.vx = p.face * m.diveVx; p.vy = m.diveVy
+        if (p.leapRise) {
+          // 上がりが当たっていたら、固まった相手の所へ降りる（下りの判定の真ん中が相手に重なるように）
+          let y = p.y, vy = m.diveVy, n = 0
+          while (y > 0 && n < 60) { vy -= p.c.gravity; y += vy; n++ }
+          const tx = o.x - p.face * (m.diveBox[0] + m.diveBox[2]) / 2
+          p.vx = Math.max(-8, Math.min(8, (tx - p.x) / Math.max(1, n)))
+        }
       }
       break
     }
@@ -363,7 +370,8 @@ function runMove(G, p, o, R) {
       p.vx = p.vy = 0
       if (!c) { p.st = 'air'; p.t = 0; p.mv = null; break }
       const hx = p.x + p.face * m.from[0], hy = p.y + m.from[1], full = Math.hypot(c.tx - hx, c.ty - hy)
-      if (c.ph === 'out') { c.len = Math.min(full, c.len + m.out); if (c.len >= full) c.ph = 'pull' }
+      // 伸びきったフレームも先の当たりを見るため、引き寄せに移るのは次のフレーム
+      if (c.ph === 'out') { if (c.len >= full) c.ph = 'pull'; else c.len = Math.min(full, c.len + m.out) }
       else if (c.ph === 'back') {
         // 当たった：鎖を戻してから、何も出せないまま落ちる
         c.len -= m.back
@@ -402,8 +410,12 @@ function runMove(G, p, o, R) {
   }
 }
 
-// K を離した瞬間か
-const releasedS = p => !!p.prev.s && !p.inp.s
+// 走っている間に K を離したか。走り出して STOP_GRACE フレームの時に押していたら「押し続けていた」印を付け、
+// そのあと K が上がっていたら離したとみる（ヒットストップの間に離しても取りこぼさない）
+function kReleased(p, t, m) {
+  if (t >= m.moveFrom + SIM.STOP_GRACE && p.inp.s) p.kHeld = true
+  return !!p.kHeld && !p.inp.s
+}
 // ダッシュの速さ（前と後ろで違う）
 const dashSpeed = (p, m) => p.dashDir < 0 && m.speedB ? m.speedB : m.speed
 // つかみの間合い（スレッシュのコマ投げはゲージで延びる）
