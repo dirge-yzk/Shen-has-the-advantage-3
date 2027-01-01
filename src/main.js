@@ -164,6 +164,14 @@ loadSheets().then(() => {
     return
   }
   if (Q.has('shot')) { shot(Q.get('shot')); return }
+  // 先を読む CPU の表（重い）：?bench=bots.12.2 など
+  if (Q.has('bench')) {
+    let r
+    try { r = runBench(Q.get('bench')) } catch (e) { r = { crash: e.message, stack: e.stack } }
+    document.getElementById('out').textContent = JSON.stringify(r, null, 1)
+    document.title = r.crash ? 'CRASH' : 'DONE'
+    return
+  }
   requestAnimationFrame(frame)
 })
 

@@ -105,6 +105,7 @@ function runTests() {
   skillTests(check)
   olafTests(check)
   threshTests(check)
+  searchTests(check)
   // 空中で食らうとダウン
   {
     const G = testGame(); place(G, 300, 345)
@@ -826,6 +827,38 @@ function olafTests(check) {
 }
 
 // ---- スレッシュ ----
+// ---- 先を読む CPU（search.js）----
+function searchTests(check) {
+  // 1. 写した状態から、同じ入力で進めると、元と全く同じになる（全部の組み合わせ、いろいろなフレームで）
+  {
+    const ser = G => JSON.stringify(G, (k, v) => (v && typeof v === 'object' && STATIC_OBJ.has(v) ? '#' + (v.id || k) : v))
+    const bad = []
+    for (const a of ['shen', 'olaf', 'thresh']) for (const b of ['shen', 'olaf', 'thresh']) {
+      const G = newGame({ seed: 17, p1: a, p2: b }), c1 = makeCpu(5, 'hard'), c2 = makeCpu(9, 'hard')
+      for (let f = 0; f < 4000 && G.phase !== 'end'; f++) {
+        if (f % 97 === 0 && G.phase === 'fight') {
+          const S = cloneGame(G), T = cloneGame(G), i1 = [], i2 = []
+          for (let k = 0; k < 60; k++) { const x = cpuInput(S, 0, c1), y = cpuInput(S, 1, c2); i1.push(x); i2.push(y); step(S, x, y); S.ev.length = 0 }
+          for (let k = 0; k < 60; k++) { step(T, i1[k], i2[k]); T.ev.length = 0 }
+          if (ser(S) !== ser(T)) bad.push(a + '/' + b + '@' + f)
+        }
+        step(G, cpuInput(G, 0, c1), cpuInput(G, 1, c2)); G.ev.length = 0
+      }
+    }
+    check('search: a cloned state replays exactly', bad.length === 0, { bad: bad.slice(0, 5) })
+  }
+  // 2. 同じ種なら同じ動き。前 攻撃の連打に負けない（短く：1 ラウンドの途中まで）
+  {
+    const run = () => {
+      const G = newGame({ seed: 3, p1: 'shen', p2: 'olaf' }), m = makeSearchCpu(11, 12)
+      for (let f = 0; f < 1800; f++) { const b = BENCH_BOTS.fwdMash(G.p[1], G.p[0], f); step(G, cpuInput(G, 0, m), b); G.ev.length = 0 }
+      return G
+    }
+    const A = run(), B = run()
+    check('search: deterministic and beats forward mash', hashGame(A) === hashGame(B) && A.p[0].hp > A.p[1].hp, { a: hashGame(A), b: hashGame(B), hp: [A.p[0].hp, A.p[1].hp] })
+  }
+}
+
 function threshTests(check) {
   const T = CHARS.thresh.moves
   // 1. 通常技の有利（相手はシェン）。後ろ攻撃（振り上げ）は高いので、しゃがんだ相手には当たらない

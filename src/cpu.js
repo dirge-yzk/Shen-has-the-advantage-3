@@ -90,6 +90,7 @@ function airWatch(G, me, foe, o, m, k, dist, toward, lag) {
 }
 
 function cpuInput(G, idx, m) {
+  if (m.search) return searchInput(G, idx, m) // 先を読む CPU（search.js）
   const me = G.p[idx], foe = G.p[1 - idx], k = m.k
   m.hist.push(snap(foe))
   if (m.hist.length > k.delay) m.hist.shift()
