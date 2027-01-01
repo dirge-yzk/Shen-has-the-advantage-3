@@ -7,7 +7,7 @@ function loadSheets() {
     const im = new Image()
     im.onload = () => {
       const m = ASSETS.meta[k] || (k === 'shen/sheet' ? { cell: [248, 172], anchor: [72, 166] } : { cell: [im.width, im.height], anchor: [0, 0] })
-      SHEETS[k] = { img: im, w: m.cell[0], h: m.cell[1], ax: m.anchor[0], ay: m.anchor[1], cols: Math.max(1, Math.round(im.width / m.cell[0])), n: m.frames ? m.frames.length : 12, alt: null }
+      SHEETS[k] = { key: k, img: im, w: m.cell[0], h: m.cell[1], ax: m.anchor[0], ay: m.anchor[1], cols: Math.max(1, Math.round(im.width / m.cell[0])), n: m.frames ? m.frames.length : 12, alt: null }
       res()
     }
     im.src = ASSETS.img[k]
@@ -29,11 +29,15 @@ function altSheet(s) {
     let h = mx === r ? ((g - b) / ch) % 6 : mx === g ? (b - r) / ch + 2 : (r - g) / ch + 4
     h = (h * 60 + 360) % 360
     const sat = ch / (1 - Math.abs(2 * l - 1))
-    let nh
-    if (h >= 200 && h < 315) nh = 8 + (h - 260) * .2
+    let nh, boost = 1.05
+    if (s.key.startsWith('olaf/')) {
+      // オラフ：青緑のズボンと宝石を、はっきりした紫に。あごひげ・肌・毛皮はそのまま
+      if (h >= 150 && h < 235) { nh = 280 + (h - 190) * .3; boost = 1.9 }
+      else continue
+    } else if (h >= 200 && h < 315) nh = 8 + (h - 260) * .2
     else if (h >= 315 && h < 352) nh = 44
     else continue
-    const C = (1 - Math.abs(2 * l - 1)) * Math.min(1, sat * 1.05), X = C * (1 - Math.abs((nh / 60) % 2 - 1)), m = l - C / 2
+    const C = (1 - Math.abs(2 * l - 1)) * Math.min(1, sat * boost), X = C * (1 - Math.abs((nh / 60) % 2 - 1)), m = l - C / 2
     const k = Math.floor(((nh % 360) + 360) % 360 / 60)
     const [rr, gg, bb] = [[C, X, 0], [X, C, 0], [0, C, X], [0, X, C], [X, 0, C], [C, 0, X]][k]
     d[i] = (rr + m) * 255; d[i + 1] = (gg + m) * 255; d[i + 2] = (bb + m) * 255
@@ -75,6 +79,8 @@ function pose(p) {
       return [A.jump.sheet, 4]
     case 'atk': {
       const m = p.mv
+      if (m.kind === 'rush') return [m.sheet, p.t < m.moveFrom ? 0 : p.t < m.moveTo ? Math.floor(p.t / 4) % 4 : 0]
+      if (m.kind === 'leap') return [m.sheet, { crouch: 0, rise: 1, apex: 2, dive: 3 }[p.leapPh] ?? 0]
       if (m.kind === 'dash' && p.dashDir < 0 && m.backSheet && SHEETS[m.backSheet]) return [m.backSheet, cellOfMove({ ...m, cells: m.backCells }, t)]
       return [m.sheet, cellOfMove(m, t)]
     }
@@ -100,7 +106,8 @@ const FX = []
 let shake = 0
 function takeEvents(G) {
   for (const e of G.ev) {
-    if (e.k === 'parry' || e.k === 'tech') {
+    if (e.k === 'armor' || e.k === 'clash') { FX.push({ k: e.k, x: e.x, y: e.y, t: 0, life: 14 }); sfx(e.k) }
+    else if (e.k === 'parry' || e.k === 'tech') {
       FX.push({ k: e.k, x: e.x, y: e.y, t: 0, life: 16 }); sfx(e.k)
       // 取った瞬間：シールドが光ってはじける
       const p = G.p[e.p]
@@ -141,6 +148,14 @@ function drawFx(ctx, cam) {
       ctx.strokeStyle = '#dff4ff'; ctx.lineWidth = 3
       ctx.beginPath(); ctx.arc(x, y, 4 + k * 36, 0, Math.PI * 2); ctx.stroke()
       ctx.fillStyle = '#fff'; ctx.fillRect(x - 12 - k * 24, y - 1, 24 + k * 48, 2)
+    } else if (f.k === 'armor') {
+      // スーパーアーマー：赤い光が体を包む
+      ctx.strokeStyle = '#ff7a3a'; ctx.lineWidth = 3
+      ctx.beginPath(); ctx.ellipse(x, y, 14 + k * 26, 26 + k * 30, 0, 0, Math.PI * 2); ctx.stroke()
+      ctx.fillStyle = 'rgba(255,140,60,.35)'; ctx.beginPath(); ctx.ellipse(x, y, 10 + k * 18, 20 + k * 20, 0, 0, Math.PI * 2); ctx.fill()
+    } else if (f.k === 'clash') {
+      ctx.fillStyle = '#fff'
+      for (let j = 0; j < 6; j++) { const a = j * Math.PI / 3, r = 4 + k * 18; ctx.fillRect(Math.round(x + Math.cos(a) * r) - 1, Math.round(y + Math.sin(a) * r) - 1, 3, 3) }
     } else if (f.k === 'tech') {
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3
       ctx.beginPath(); ctx.arc(x, y, 4 + k * 30, 0, Math.PI * 2); ctx.stroke()
@@ -270,6 +285,18 @@ function drawBarrier(ctx, p, cam, f) {
   drawShield(ctx, Math.round(p.x - cam + p.face * 12), Math.round(SIM.FLOOR - p.y - cy), p.face, s, cell, blink ? .45 : 1, f)
 }
 
+// 飛んでいる斧。回しながら描く
+function drawAxes(ctx, G, cam) {
+  const s = SHEETS['olaf/axe-projectile']
+  for (const x of G.proj) {
+    ctx.save(); ctx.translate(Math.round(x.x - cam), Math.round(SIM.FLOOR - x.y))
+    ctx.rotate(Math.sign(x.vx || 1) * x.t * .45); if (x.vx < 0) ctx.scale(-1, 1)
+    if (s) ctx.drawImage(s.img, 0, 0, s.w, s.h, -s.ax, -s.ay, s.w, s.h)
+    else { ctx.fillStyle = '#ccc'; ctx.fillRect(-8, -8, 16, 16) }
+    ctx.restore()
+  }
+}
+
 function drawGame(ctx, G, opt = {}) {
   let cam = Math.round(camOf(G))
   ctx.imageSmoothingEnabled = false
@@ -294,6 +321,7 @@ function drawGame(ctx, G, opt = {}) {
     drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y, face || p.face, alt)
     drawBarrier(ctx, p, cam, G.f)
   }
+  drawAxes(ctx, G, cam)
   drawFx(ctx, cam)
   if (opt.boxes) drawBoxes(ctx, G, cam)
   ctx.restore()
@@ -386,4 +414,7 @@ function sfx(k) {
   if (k === 'tech') tone(600, 300, .1, 'square', .1)
   if (k === 'grab') tone(220, 160, .08, 'square', .1)
   if (k === 'dash') noise(.14, .1, 1200)
+  if (k === 'toss') noise(.12, .08, 2400)
+  if (k === 'armor') tone(180, 90, .16, 'sawtooth', .14)
+  if (k === 'clash') tone(1600, 900, .1, 'square', .1)
 }

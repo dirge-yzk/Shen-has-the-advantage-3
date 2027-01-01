@@ -41,11 +41,20 @@ const MENU = [
 ]
 const LEVELS = ['easy', 'normal', 'hard'], LEVEL_NAME = { easy: 'やさしい', normal: 'ふつう', hard: 'つよい' }
 let level = 1
+// キャラ選び（1P 側と 2P 側）
+const ROSTER = ['shen', 'olaf']
+let pick = [0, 0]
+// メニューの下の行：1P のキャラ、2P のキャラ、CPU の強さ
+const OPTS = 3
+function changeOpt(i, d) {
+  if (i === 0 || i === 1) pick[i] = (pick[i] + ROSTER.length + d) % ROSTER.length
+  else level = (level + 3 + d) % 3
+}
 
 function startMatch(m) {
   mode = m
   const seed = (Date.now() & 0x7fffffff) | 1
-  G = newGame({ seed, training: m === 'training' })
+  G = newGame({ seed, training: m === 'training', p1: ROSTER[pick[0]], p2: ROSTER[pick[1]] })
   cpus = [m === 'watch' ? makeCpu(seed * 3 + 1, LEVELS[level]) : null, m === 'training' ? null : makeCpu(seed * 5 + 2, LEVELS[level])]
   boxes = m === 'training'
   paused = false; scene = 'fight'; FX.length = 0
@@ -71,12 +80,13 @@ function onKey(code) {
   if (code === 'KeyH') boxes = !boxes
   if (code === 'KeyM') muted = !muted
   if (scene === 'menu') {
-    if (code === 'ArrowUp' || code === 'KeyW') menuSel = (menuSel + MENU.length) % (MENU.length + 1)
-    if (code === 'ArrowDown' || code === 'KeyS') menuSel = (menuSel + 1) % (MENU.length + 1)
-    if (menuSel === MENU.length && (code === 'ArrowLeft' || code === 'KeyA')) level = (level + 2) % 3
-    if (menuSel === MENU.length && (code === 'ArrowRight' || code === 'KeyD')) level = (level + 1) % 3
+    const N = MENU.length + OPTS
+    if (code === 'ArrowUp' || code === 'KeyW') menuSel = (menuSel + N - 1) % N
+    if (code === 'ArrowDown' || code === 'KeyS') menuSel = (menuSel + 1) % N
+    if (menuSel >= MENU.length && (code === 'ArrowLeft' || code === 'KeyA')) changeOpt(menuSel - MENU.length, -1)
+    if (menuSel >= MENU.length && (code === 'ArrowRight' || code === 'KeyD')) changeOpt(menuSel - MENU.length, 1)
     if (code === 'KeyJ' || code === 'KeyZ' || code === 'Enter' || code === 'Space') {
-      if (menuSel < MENU.length) startMatch(MENU[menuSel].mode); else level = (level + 1) % 3
+      if (menuSel < MENU.length) startMatch(MENU[menuSel].mode); else changeOpt(menuSel - MENU.length, 1)
     }
     return
   }
@@ -92,16 +102,18 @@ function drawMenu() {
   ctx.imageSmoothingEnabled = false
   if (bg) ctx.drawImage(bg.img, -120, 0)
   ctx.fillStyle = 'rgba(20,10,30,.45)'; ctx.fillRect(0, 0, SIM.VIEW, 270)
-  drawCell(ctx, 'shen/idle', Math.floor(performance.now() / 160) % 4, 120, 236, 1, false)
-  drawCell(ctx, 'shen/idle', (Math.floor(performance.now() / 160) + 2) % 4, 360, 236, -1, true)
+  const ch1 = ROSTER[pick[0]], ch2 = ROSTER[pick[1]]
+  drawCell(ctx, ch1 + '/idle', Math.floor(performance.now() / 160) % 4, 100, 236, 1, false)
+  drawCell(ctx, ch2 + '/idle', (Math.floor(performance.now() / 160) + 2) % 4, 380, 236, -1, ch1 === ch2)
   txt(ctx, 'シェン有利3', SIM.VIEW / 2, 54, { align: 'center', size: 34, color: '#ffe9a8', shadowColor: '#5a1838' })
-  const items = [...MENU.map(m => m.label), 'CPU の強さ：◀ ' + LEVEL_NAME[LEVELS[level]] + ' ▶']
+  const items = [...MENU.map(m => m.label),
+    '1P：◀ ' + CHARS[ch1].name + ' ▶', '2P：◀ ' + CHARS[ch2].name + ' ▶', 'CPU の強さ：◀ ' + LEVEL_NAME[LEVELS[level]] + ' ▶']
   items.forEach((s, i) => {
-    const y = 112 + i * 22, on = i === menuSel
+    const y = 100 + i * 20 + (i >= MENU.length ? 6 : 0), on = i === menuSel
     if (on) { ctx.fillStyle = 'rgba(255,90,140,.55)'; ctx.fillRect(SIM.VIEW / 2 - 90, y - 9, 180, 18) }
     txt(ctx, s, SIM.VIEW / 2, y, { align: 'center', size: 12, color: on ? '#fff' : '#e9dcff' })
   })
-  txt(ctx, '↑↓ で選ぶ　J で決定', SIM.VIEW / 2, 250, { align: 'center', size: 10, color: '#cbbfe0' })
+  txt(ctx, '↑↓ で選ぶ　←→ で変える　J で決定', SIM.VIEW / 2, 250, { align: 'center', size: 10, color: '#cbbfe0' })
 }
 
 function drawOverlay() {
@@ -144,9 +156,11 @@ function frame(now) {
 
 loadSheets().then(() => {
   if (Q.has('test')) {
-    const r = runTests()
+    let r
+    try { r = runTests() } catch (e) { r = { ok: false, cases: [{ name: 'crash: ' + e.message, pass: false, stack: e.stack }] } }
     document.getElementById('out').textContent = JSON.stringify(r, null, 1)
-    document.title = r.ok ? 'PASS' : 'FAIL'
+    // 失敗したときは、失敗した試験の名前を題に書く（画面なしの実行で、すぐわかるように）
+    document.title = r.ok ? 'PASS' : 'FAIL: ' + r.cases.filter(c => !c.pass).map(c => c.name).join(' / ')
     return
   }
   if (Q.has('shot')) { shot(Q.get('shot')); return }
@@ -157,11 +171,12 @@ loadSheets().then(() => {
 function shot(kind) {
   if (kind === 'menu') { drawMenu(); return }
   if (kind === 'scenes') {
-    const cols = 2, rows = Math.ceil(SCENES.length / cols)
+    const LIST = Q.get('set') === 'olaf' ? OLAF_SCENES : SCENES
+    const cols = 2, rows = Math.ceil(LIST.length / cols)
     cv.width = SIM.VIEW * cols; cv.height = 290 * rows; noFit = true
     cv.style.cssText = 'width:' + cv.width * 2 + 'px;height:' + cv.height * 2 + 'px'
     document.getElementById('wrap').style.cssText = 'position:static'
-    SCENES.forEach(([name, make], i) => {
+    LIST.forEach(([name, make], i) => {
       ctx.save(); ctx.translate((i % cols) * SIM.VIEW, Math.floor(i / cols) * 290)
       ctx.beginPath(); ctx.rect(0, 0, SIM.VIEW, 290); ctx.clip()
       const g = make(); if (g) drawGame(ctx, g, { boxes: Q.has('boxes') })

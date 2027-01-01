@@ -9,6 +9,7 @@ const SIM = {
   PUSH_HIT: 14, PUSH_BLOCK: 18, PUSH_T: 8,
   BUF: 4, GRAB_WIN: 3, PREJUMP: 4, LAND: 4, DOWN_TIME: 50, WAKE: 18, WAKE_GUARD: 8,
   PARRIED_MAX: 60, TECH_STUN: 14,
+  CHARGE: 42, AXE_HIT: 22, AXE_BLOCK: 16,
 }
 
 const noInput = () => ({ l: 0, r: 0, u: 0, d: 0, a: 0, s: 0 })
@@ -27,6 +28,7 @@ function newPlayer(ch, idx) {
     pushV: 0, pushT: 0, jdir: 0, walkDir: 0, land: 0, landCell: -1,
     buf: 0, sbuf: 0, gbuf: 0, aT: 99, sT: 99,
     airDash: false, helpless: false, wakeT: 99, dashDir: 1, thrownCell: 0, thrownFace: 1, thrownBy: -1,
+    chg: { l: 0, r: 0, d: 0 }, armorUsed: false, noDown: false, leapPh: '',
     inp: noInput(), prev: noInput(), calm: 0,
   }
 }
@@ -35,7 +37,7 @@ function newGame(o = {}) {
   const G = {
     seed: (o.seed ?? 1) | 0, f: 0, phase: 'intro', pt: 0, round: 1, wins: [0, 0],
     timer: SIM.ROUND, stop: 0, training: !!o.training, result: null, koBy: null,
-    p: [newPlayer(o.p1 || 'shen', 0), newPlayer(o.p2 || 'shen', 1)], ev: [],
+    p: [newPlayer(o.p1 || 'shen', 0), newPlayer(o.p2 || 'shen', 1)], ev: [], proj: [],
   }
   resetRound(G)
   return G
@@ -48,11 +50,11 @@ function resetRound(G) {
     p.x = p.px = mid + (i ? 80 : -80)
     p.face = i ? -1 : 1
   })
-  G.timer = SIM.ROUND
+  G.timer = SIM.ROUND; G.proj = []
   G.phase = 'intro'; G.pt = 0; G.stop = 0; G.koBy = null
 }
 
-const isAir = p => p.st === 'air' || p.st === 'airhit' || (p.st === 'atk' && p.mv.air) || (p.st === 'parried' && p.y > 0)
+const isAir = p => p.st === 'air' || p.st === 'airhit' || (p.st === 'atk' && (p.mv.air || (p.mv.kind === 'leap' && p.y > 0))) || (p.st === 'parried' && p.y > 0)
 const onGround = p => !isAir(p) && p.st !== 'thrown'
 const canAct = p => p.st === 'idle' || p.st === 'walk' || p.st === 'crouch'
 function rel(p) {
@@ -70,6 +72,8 @@ function readButtons(p) {
   p.buf = aP ? SIM.BUF : Math.max(0, p.buf - 1)
   p.sbuf = sP ? SIM.BUF : Math.max(0, p.sbuf - 1)
   p.gbuf = (aP && p.sT <= SIM.GRAB_WIN) || (sP && p.aT <= SIM.GRAB_WIN) ? SIM.BUF : Math.max(0, p.gbuf - 1)
+  // タメ：左・右・下を押し続けたフレーム数（離したら 0）
+  p.chg.l = I.l ? p.chg.l + 1 : 0; p.chg.r = I.r ? p.chg.r + 1 : 0; p.chg.d = I.d ? p.chg.d + 1 : 0
 }
 
 function startMove(G, p, id, o) {
@@ -82,9 +86,12 @@ function startMove(G, p, id, o) {
 }
 
 function startSkill(G, p, R, air) {
-  const id = pickSkill(air, R.fwd, R.back, R.down)
+  const id = p.c.pickSkill(G, p, air, R)
+  if (!id) { p.sbuf = 0; return } // その種類の斧が飛んでいる間は何も出ない
   p.dashDir = R.back ? -1 : 1
-  if (id === 'airDash') p.airDash = true
+  if (air) p.airDash = true // 空中のスキルは1回のジャンプで1回（シェンは空中ダッシュ）
+  if (id === 'rush') { p.armorUsed = false; p.chg.l = p.chg.r = 0 }
+  if (id === 'leap') p.chg.d = 0
   startMove(G, p, id)
 }
 
@@ -95,7 +102,7 @@ function control(G, p, o) {
   switch (p.st) {
     case 'idle': case 'walk': case 'crouch': {
       if (p.gbuf > 0) { startMove(G, p, 'grab'); break }
-      if (p.buf > 0) { startMove(G, p, pickMove(false, R.fwd, R.back, R.down)); break }
+      if (p.buf > 0) { startMove(G, p, p.c.pickMove(G, p, false, R)); break }
       if (p.sbuf > 0) { startSkill(G, p, R, false); break }
       if (R.up) { setSt(p, 'prejump'); p.vx = 0; break }
       if (R.down) { setSt(p, 'crouch'); p.vx = 0; break }
@@ -117,7 +124,7 @@ function control(G, p, o) {
     case 'air':
       if (p.helpless) break
       airControl(p, R)
-      if (p.buf > 0) startMove(G, p, pickMove(true, R.fwd, R.back, R.down))
+      if (p.buf > 0) startMove(G, p, p.c.pickMove(G, p, true, R))
       else if (p.sbuf > 0 && !p.airDash) startSkill(G, p, R, true)
       break
     case 'atk':
@@ -150,7 +157,7 @@ function endMove(p, R) { setSt(p, R.down ? 'crouch' : 'idle'); p.mv = null }
 function runMove(G, p, o, R) {
   const m = p.mv, t = p.t
   // 先に押した技を、3 フレーム以内ならつかみに切り替える（地上だけ）
-  if (!m.air && p.gbuf > 0 && t <= SIM.GRAB_WIN && (m.kind === 'strike' || m.kind === 'parry' || m.kind === 'dash')) {
+  if (!m.air && p.gbuf > 0 && t <= SIM.GRAB_WIN && ['strike', 'parry', 'dash', 'toss', 'rush', 'leap'].includes(m.kind)) {
     startMove(G, p, 'grab'); return
   }
   switch (m.kind) {
@@ -219,13 +226,38 @@ function runMove(G, p, o, R) {
       p.vy = 0
       p.vx = moving ? p.dashDir * p.face * m.speed : 0
       if (moving) {
-        if (p.buf > 0) { const keep = p.vx; startMove(G, p, pickMove(true, R.fwd, R.back, R.down)); p.vx = keep * .3; p.fromDash = true; break }
+        if (p.buf > 0) { const keep = p.vx; startMove(G, p, p.c.pickMove(G, p, true, R)); p.vx = keep * .3; p.fromDash = true; break }
         if (p.sbuf > 0) { startMove(G, p, 'airParry'); p.vx = 0; p.vy = 0; break } // 空中当身はその場で止まる
       }
       if (t >= m.moveTo) {
         p.st = 'air'; p.t = 0; p.mv = null; p.helpless = true
         p.vx = p.dashDir * p.face * 2; p.baseVx = p.vx
       }
+      break
+    }
+    case 'toss':
+      // 手から離れるコマで斧を出す
+      if (!m.air) p.vx = 0
+      if (t === m.startup) throwAxe(G, p, m)
+      if (!m.air && t >= m.total) endMove(p, R)
+      break
+    case 'rush': {
+      // 走る向きは走り出した時に決める。相手が前の一定距離に入ったら叩きつける
+      if (t === 1) p.rushFace = p.face
+      p.face = p.rushFace
+      const moving = t >= m.moveFrom && t < m.moveTo
+      p.vx = moving ? p.face * m.speed : 0
+      const ahead = (o.x - p.x) * p.face
+      if (moving && ahead > 0 && ahead <= m.trigger && !['down', 'airhit', 'thrown'].includes(o.st)) { startMove(G, p, m.hit); break }
+      if (t >= m.total) endMove(p, R)
+      break
+    }
+    case 'leap': {
+      // しゃがんで溜める → 真上へ少し前に跳ぶ（当たる）→ 頂点で止まる → 斜め前下へ急降下（当たる）
+      if (t < m.crouch) { p.vx = 0; p.leapPh = 'crouch' }
+      else if (t === m.crouch) { p.vy = m.upV; p.vx = p.face * m.upVx; p.y = .01; p.leapPh = 'rise' }
+      else if (p.leapPh === 'rise' && p.vy <= 0) { p.leapPh = 'apex'; p.apexT = t; p.vx = 0; p.vy = 0 }
+      else if (p.leapPh === 'apex' && t >= p.apexT + m.apex) { p.leapPh = 'dive'; p.vx = p.face * m.diveVx; p.vy = m.diveVy }
       break
     }
     case 'grab':
@@ -252,7 +284,7 @@ function physics(G, p) {
   if (p.st === 'thrown' || p.st === 'parried') return
   if (isAir(p)) {
     const m = p.st === 'atk' ? p.mv : null
-    const float = m && ((m.kind === 'airdash') || (m.kind === 'counter' && p.t < m.startup))
+    const float = m && ((m.kind === 'airdash') || (m.kind === 'counter' && p.t < m.startup) || (m.kind === 'leap' && p.leapPh === 'apex'))
     if (!float) p.vy -= p.c.gravity
     p.y += p.vy
     p.x += p.vx
@@ -270,6 +302,8 @@ function physics(G, p) {
 
 function landed(G, p) {
   p.airDash = false; p.helpless = false; p.fromDash = false
+  // 斧で空中からはたき落とされたときは、ダウンせず足から着地する
+  if (p.st === 'airhit' && p.noDown && p.hp > 0) { p.noDown = false; p.st = 'land'; p.t = 0; p.land = 10; p.landCell = -1; p.landMv = null; p.vx = 0; p.mv = null; return }
   if (p.st === 'airhit') { setSt(p, 'down'); p.vx = 0; G.ev.push({ k: 'thud', p: p.idx }); return }
   const m = p.st === 'atk' ? p.mv : null
   p.vx = 0; p.baseVx = undefined
@@ -335,7 +369,7 @@ function hurtBoxes(p) {
     case 'atk': {
       const m = p.mv
       if (m.kind === 'throw') return []
-      if (m.air) return [worldBox(p, h.air)]
+      if (m.air || (m.kind === 'leap' && p.y > 0)) return [worldBox(p, h.air)]
       const out = [worldBox(p, m.hurt || (m.crouching ? h.crouch : h.stand))]
       if (m.ext && p.t >= m.startup) out.push(worldBox(p, m.ext))
       return out
@@ -346,8 +380,10 @@ function hurtBoxes(p) {
 }
 
 function hitBox(p) {
-  if (p.st !== 'atk' || p.hitDone || p.mv.kind !== 'strike') return null
+  if (p.st !== 'atk' || p.hitDone) return null
   const m = p.mv
+  if (m.kind === 'leap') return p.leapPh === 'rise' ? worldBox(p, m.riseBox) : p.leapPh === 'dive' ? worldBox(p, m.diveBox) : null
+  if (m.kind !== 'strike') return null
   const on = m.dive ? p.t >= m.startup : p.t >= m.startup && p.t < m.startup + m.active
   return on ? worldBox(p, m.box) : null
 }
@@ -370,6 +406,14 @@ function canGuard(d, a, guard) {
   return true
 }
 
+// 攻撃のガードの段。跳び込みは、上がりが中段、下りが上段
+const atkGuard = (a, m) => m.kind === 'leap' ? (a.leapPh === 'rise' ? 'any' : 'stand') : m.guard
+
+// スーパーアーマーで1発耐えられる状態か
+function armored(d) {
+  return d.st === 'atk' && !d.armorUsed && (d.mv.armor || (d.mv.armorTo !== undefined && d.t <= d.mv.armorTo))
+}
+
 // 当身が今、攻撃を取れる状態か
 function parrying(p) {
   return p.st === 'atk' && p.mv.kind === 'parry' && p.t >= p.mv.startup && p.t < p.mv.startup + p.mv.active
@@ -382,7 +426,7 @@ function dealDamage(G, d, amt) {
 }
 
 function knockDown(G, d, dir, vy = 4) {
-  d.st = 'airhit'; d.t = 0; d.mv = null; d.helpless = false
+  d.st = 'airhit'; d.t = 0; d.mv = null; d.helpless = false; d.noDown = false
   d.vy = d.hp === 0 ? 5 : vy; d.vx = dir * 2; d.y = Math.max(d.y, .01)
 }
 
@@ -393,8 +437,8 @@ function checkHits(G) {
     if (!hb) continue
     const hurt = hurtBoxes(d).find(h => overlap(hb, h))
     if (!hurt) continue
-    if (parrying(d) && d.mv.catches.includes(a.mv.guard)) parries.push({ a, d, hb, hurt })
-    else hits.push({ a, d, hb, hurt, m: a.mv, at: a.t })
+    if (parrying(d) && d.mv.catches.includes(atkGuard(a, a.mv))) parries.push({ a, d, hb, hurt })
+    else hits.push({ a, d, hb, hurt, m: a.mv, at: a.t, guard: atkGuard(a, a.mv) })
   }
   for (const h of parries) parrySuccess(G, h)
   for (const h of hits) applyHit(G, h)
@@ -422,14 +466,22 @@ function counterHit(G, p, o, m) {
 }
 
 // 相打ちでも両方当たるよう、技は当たった時点のものを使う
-function applyHit(G, { a, d, hb, hurt, m, at }) {
-  const blocked = canGuard(d, a, m.guard)
+function applyHit(G, { a, d, hb, hurt, m, at, guard }) {
+  const blocked = canGuard(d, a, guard)
   const dir = Math.sign(d.x - a.x) || a.face
   a.hitDone = true
   G.stop = blocked ? SIM.STOP_BLOCK : SIM.STOP_HIT
   const fx = (Math.max(hb[0], hurt[0]) + Math.min(hb[2], hurt[2])) / 2
   const fy = (Math.max(hb[1], hurt[1]) + Math.min(hb[3], hurt[3])) / 2
   G.ev.push({ k: blocked ? 'block' : 'hit', x: fx, y: fy, p: d.idx, dmg: m.dmg })
+  // スーパーアーマー：物理を1発だけ、のけぞらずに耐える（ダメージは受ける）
+  if (!blocked && armored(d)) {
+    d.armorUsed = true
+    dealDamage(G, d, m.dmg * 10)
+    G.ev.push({ k: 'armor', x: fx, y: fy, p: d.idx })
+    if (d.hp === 0) knockDown(G, d, dir)
+    return
+  }
   const wasAir = isAir(d) || d.st === 'prejump'
   const low = blocked ? !!d.inp.d : canAct(d) ? d.st === 'crouch' : d.st === 'hit' ? d.low : d.st === 'atk' ? !!d.mv.crouching : false
   dealDamage(G, d, blocked ? m.dmg : m.dmg * 10)
@@ -437,7 +489,7 @@ function applyHit(G, { a, d, hb, hurt, m, at }) {
   if (d.hp === 0) { knockDown(G, d, dir); return }
   // 空中技は、攻撃した側が着地して動けるまでのフレームを先に数える。コンボにならないように
   const remain = m.air ? airRemain(a, m) : m.total - at
-  d.stun = remain + (blocked ? m.onBlock : m.onHit)
+  d.stun = blocked && m.blockStun ? m.blockStun : remain + (blocked ? m.onBlock : m.onHit)
   d.low = low
   d.st = blocked ? 'block' : 'hit'; d.t = 0; d.mv = null; d.vx = 0
   d.pushV = dir * (blocked ? SIM.PUSH_BLOCK : SIM.PUSH_HIT) / SIM.PUSH_T; d.pushT = SIM.PUSH_T
@@ -530,6 +582,66 @@ function faceEachOther(G) {
   }
 }
 
+// ---- 斧（弾）----
+function throwAxe(G, p, m) {
+  if (G.proj.some(x => x.o === p.idx && x.kind === m.axe)) return // 同じ種類は画面に1本まで
+  G.proj.push({
+    o: p.idx, kind: m.axe, dmg: m.dmg, t: 0,
+    x: p.x + p.face * m.from[0], y: p.y + m.from[1], vx: p.face * m.pvx, vy: m.pvy, g: m.pg,
+  })
+  G.ev.push({ k: 'toss', p: p.idx })
+}
+const axeBox = x => [x.x - 12, x.y - 12, x.x + 12, x.y + 12]
+// ダッシュで進んでいる間は、弾をすり抜ける
+function passesAxes(d) {
+  if (d.st !== 'atk') return false
+  const m = d.mv
+  return (m.kind === 'dash' || m.kind === 'airdash') && d.t >= m.moveFrom && d.t < m.moveTo
+}
+function moveAxes(G) {
+  for (const x of G.proj) {
+    x.t++; x.vy -= x.g; x.x += x.vx; x.y += x.vy
+    if (x.y <= 0 || x.x < 0 || x.x > SIM.STAGE || x.t > 240) x.dead = true
+  }
+  // 斧どうしがぶつかると、両方消える
+  for (const a of G.proj) for (const b of G.proj) {
+    if (a.o < b.o && !a.dead && !b.dead && overlap(axeBox(a), axeBox(b))) {
+      a.dead = b.dead = true
+      G.ev.push({ k: 'clash', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+    }
+  }
+  G.proj = G.proj.filter(x => !x.dead)
+}
+function axeHits(G) {
+  for (const x of G.proj) {
+    const d = G.p[1 - x.o]
+    if (passesAxes(d)) continue
+    const bx = axeBox(x), hurt = hurtBoxes(d).find(h => overlap(bx, h))
+    if (!hurt) continue
+    x.dead = true
+    axeHit(G, x, d)
+  }
+  G.proj = G.proj.filter(x => !x.dead)
+}
+// 斧が当たった：のけぞりは斧が当たった時から数える。弾なのでダウンしない。当身では取れない
+function axeHit(G, x, d) {
+  const from = { x: x.x - Math.sign(x.vx || 1) * 40 }
+  const blocked = canGuard(d, from, 'any')
+  const dir = Math.sign(x.vx) || (d.x > x.x ? 1 : -1)
+  G.stop = blocked ? SIM.STOP_BLOCK : SIM.STOP_HIT
+  G.ev.push({ k: blocked ? 'block' : 'hit', x: x.x, y: x.y, p: d.idx, dmg: x.dmg, src: 'axe' })
+  const wasAir = isAir(d) || d.st === 'prejump'
+  const low = blocked ? !!d.inp.d : canAct(d) ? d.st === 'crouch' : d.st === 'hit' ? d.low : d.st === 'atk' ? !!d.mv.crouching : false
+  dealDamage(G, d, blocked ? x.dmg : x.dmg * 10)
+  if (d.hp === 0) { knockDown(G, d, dir); return }
+  if (!blocked && wasAir) { knockDown(G, d, dir, 2); d.noDown = true; return }
+  d.stun = blocked ? SIM.AXE_BLOCK : SIM.AXE_HIT
+  d.low = low
+  d.st = blocked ? 'block' : 'hit'; d.t = 0; d.mv = null; d.vx = 0
+  d.pushV = dir * (blocked ? SIM.PUSH_BLOCK : SIM.PUSH_HIT) / SIM.PUSH_T; d.pushT = SIM.PUSH_T
+  d.pushFrom = -1
+}
+
 function koStart(G) {
   if (G.phase !== 'fight') return
   G.phase = 'ko'; G.pt = 0; G.koBy = 'ko'
@@ -562,9 +674,11 @@ function step(G, i1, i2) {
   for (const p of G.p) physics(G, p)
   separate(G)
   faceEachOther(G)
+  if (G.proj.length) moveAxes(G)
   if (G.phase === 'fight') {
     checkHits(G)
     checkThrows(G)
+    if (G.proj.length) axeHits(G)
   }
 
   if (G.phase === 'fight') {
@@ -599,7 +713,8 @@ function koPhase(G) {
 // 状態の要約（同じ結果かを比べるため）
 function hashGame(G) {
   let h = 2166136261
-  const s = JSON.stringify([G.f, G.phase, G.round, G.wins, G.timer, G.p.map(p => [p.st, p.t, p.hp, Math.round(p.x * 100), Math.round(p.y * 100)])])
+  const s = JSON.stringify([G.f, G.phase, G.round, G.wins, G.timer, G.p.map(p => [p.st, p.t, p.hp, Math.round(p.x * 100), Math.round(p.y * 100)])]) +
+    (G.proj.length ? JSON.stringify(G.proj.map(x => [x.o, x.kind, Math.round(x.x), Math.round(x.y)])) : '')
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
   return (h >>> 0).toString(16)
 }

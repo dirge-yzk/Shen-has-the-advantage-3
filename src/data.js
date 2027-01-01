@@ -132,6 +132,128 @@ const CHARS = {
         dmg: 10, reach: 70,
       },
     },
+    pickMove: (G, p, air, R) => pickMove(air, R.fwd, R.back, R.down),
+    pickSkill: (G, p, air, R) => pickSkill(air, R.fwd, R.back, R.down),
+  },
+
+  // ---- オラフ：斧を2本持った力押し。弾とスーパーアーマー ----
+  olaf: {
+    name: 'オラフ',
+    // CPU が技を振る間合い・下段を混ぜる間合い・保つ間合い（相手ごと。手の長いシェンには、斧が届く遠めで待つ）
+    cpu: { poke: 150, low: 120, want: { shen: 220 } },
+    walkF: 1.4, walkB: 1.1,
+    jumpV: 6.8, gravity: .36, jumpF: 2.4, jumpB: 2.2, airCtl: .05, airCtlMax: .4,
+    push: { w: 24, h: 90, airY: 40, airH: 80 },
+    hurt: {
+      stand: [-30, 0, 30, 130],
+      crouch: [-32, 0, 32, 90],
+      air: [-28, 10, 28, 135],
+    },
+    anim: {
+      idle: { sheet: 'olaf/idle', cells: [0, 1, 2, 3], each: 10 },
+      walk: { sheet: 'olaf/walk', cells: [0, 1, 2, 3, 4, 5], each: 8 },
+      crouch: { sheet: 'olaf/crouch' },
+      jump: { sheet: 'olaf/jump' },
+      guard: { sheet: 'olaf/guard' },
+      crouchGuard: { sheet: 'olaf/crouch-guard' },
+      hit: { sheet: 'olaf/hit' },
+      crouchHit: { sheet: 'olaf/crouch-hit' },
+      airHit: { sheet: 'olaf/air-hit' },
+      down: { sheet: 'olaf/down' },
+      thrown: { sheet: 'olaf/thrown' },
+      win: { sheet: 'olaf/win', each: 12 },
+    },
+    moves: {
+      // N 攻撃：片手の斧を短く振る（隙が少ない）
+      axe: {
+        sheet: 'olaf/axe', cells: [0, 1, 2, 3], dur: [4, 4, 3, 13], hitCell: 2,
+        dmg: 7, guard: 'any', onHit: 2, onBlock: -1,
+        box: [20, 50, 100, 112], ext: [24, 55, 70, 105],
+      },
+      // 前 攻撃：踏み込んで2本の斧を交差させる
+      doubleAxe: {
+        sheet: 'olaf/double-axe', cells: [0, 1, 2, 3, 4], dur: [6, 7, 4, 9, 8], hitCell: 2,
+        dmg: 11, guard: 'any', onHit: 1, onBlock: -4, advance: 3,
+        box: [30, 30, 125, 120], ext: [24, 40, 90, 115],
+      },
+      // 後ろ 攻撃：大振り（上段。対空にもなる）
+      bigSwing: {
+        sheet: 'olaf/big-swing', cells: [0, 1, 2, 3, 4, 5], dur: [3, 4, 4, 6, 9, 10], hitCell: 3,
+        dmg: 12, guard: 'stand', onHit: 0, onBlock: -8,
+        box: [-10, 60, 110, 215], ext: [20, 80, 90, 190],
+      },
+      // 下 攻撃：しゃがんで足元を払う（リーチは短い）
+      lowAxe: {
+        sheet: 'olaf/low-axe', cells: [0, 1, 2, 3], dur: [4, 4, 3, 13], hitCell: 2,
+        dmg: 6, guard: 'crouch', onHit: 1, onBlock: -3, crouching: true,
+        box: [20, 0, 92, 34], ext: [26, 0, 70, 30],
+      },
+      // 空中 N・前 攻撃：振り下ろし
+      airAxe: {
+        sheet: 'olaf/air-axe', cells: [0, 1, 2, 3], dur: [3, 5, 6, 999], hitCell: 2,
+        dmg: 9, guard: 'stand', air: true, onHit: 3, onBlock: 0,
+        box: [10, 0, 82, 75],
+      },
+      grab: {
+        kind: 'grab', sheet: 'olaf/grab', cells: [0, 1, 2], dur: [7, 2, 18], hitCell: 1,
+        range: 85, throw: 'throw',
+      },
+      throw: {
+        kind: 'throw', sheet: 'olaf/throw', cells: [0, 1, 2, 3], dur: [8, 10, 10, 14],
+        dmg: 12, tech: 5, slam: 3, anchor: [90, 184],
+        victim: (typeof ASSETS !== 'undefined' && ASSETS.meta['olaf/throw'] && ASSETS.meta['olaf/throw'].victim) || [
+          { frame: 0, flip: true, at: [158, 176] }, { frame: 1, flip: true, at: [96, 104] },
+          { frame: 2, flip: false, at: [190, 176] }, { frame: 2, flip: false, at: [221, 184] }],
+      },
+      // N スキル：山なりの斧投げ（弾）
+      tossArc: {
+        kind: 'toss', sheet: 'olaf/toss-arc', cells: [0, 1, 2, 3], dur: [6, 6, 4, 20], hitCell: 2,
+        axe: 'arc', from: [40, 110], pvx: 3.5, pvy: 6, pg: .25, dmg: 8,
+      },
+      // 前 スキル：まっすぐの斧投げ（弾）
+      tossStraight: {
+        kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2,
+        axe: 'straight', from: [50, 100], pvx: 5, pvy: 0, pg: 0, dmg: 8,
+      },
+      // 空中 N・前 スキル：空中からまっすぐ（少し下向き）
+      airToss: {
+        kind: 'toss', air: true, sheet: 'olaf/air-toss', cells: [0, 1, 2], dur: [4, 4, 999], hitCell: 1,
+        axe: 'straight', from: [40, 60], pvx: 5, pvy: -1.2, pg: 0, dmg: 7,
+      },
+      // 後ろタメ スキル：スーパーアーマーの突進。相手の前まで来ると自動で叩きつける
+      rush: {
+        kind: 'rush', sheet: 'olaf/charge', cells: [0], dur: [62],
+        moveFrom: 6, moveTo: 46, speed: 6, trigger: 95, hit: 'chargeHit', armor: true,
+      },
+      chargeHit: {
+        sheet: 'olaf/charge-hit', cells: [0, 1, 2], dur: [5, 4, 20], hitCell: 1,
+        dmg: 13, guard: 'any', onHit: 0, onBlock: -8, advance: 3, down: true, armorTo: 5,
+        box: [30, 20, 130, 125], ext: [24, 30, 90, 120],
+      },
+      // 下タメ スキル：真上に跳んで、頂点から急降下。上がりも下りも当たる（当たるのは1回）
+      leap: {
+        kind: 'leap', sheet: 'olaf/leap', cells: [0, 1, 2, 3, 4], dur: [8, 60],
+        crouch: 8, upV: 8.5, upVx: 1.5, apex: 4, diveVx: 5, diveVy: -8,
+        dmg: 12, down: true, blockStun: 16, landTime: 18, landCell: 4,
+        riseBox: [-30, 40, 55, 160], diveBox: [0, -10, 75, 70],
+      },
+      // 空中 後ろ・下 スキル：斧を振り回して前転（体の周りに当たり）
+      airSpin: {
+        sheet: 'olaf/air-spin', cells: [0, 1, 2, 3, 0], dur: [4, 5, 5, 5, 5], hitCell: 1, activeLen: 20,
+        dmg: 9, guard: 'stand', air: true, onHit: 3, onBlock: -2, down: true,
+        box: [-45, 0, 58, 115],
+      },
+    },
+    pickMove: (G, p, air, R) => air ? 'airAxe' : R.down ? 'lowAxe' : R.back ? 'bigSwing' : R.fwd ? 'doubleAxe' : 'axe',
+    pickSkill: (G, p, air, R) => {
+      const free = k => !G.proj.some(x => x.o === p.idx && x.kind === k)
+      if (air) return R.back || R.down ? 'airSpin' : free('straight') ? 'airToss' : null
+      const back = p.face > 0 ? p.chg.l : p.chg.r
+      if (R.down && p.chg.d >= SIM.CHARGE) return 'leap'
+      if (R.back && back >= SIM.CHARGE) return 'rush'
+      if (R.fwd) return free('straight') ? 'tossStraight' : null
+      return free('arc') ? 'tossArc' : null
+    },
   },
 }
 

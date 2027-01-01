@@ -11,7 +11,7 @@ tmp=$out.tmp
   echo 'const ASSETS={img:{},meta:{}};'
   # 絵（PNG）とメモ（JSON）
   shopt -s nullglob
-  for f in assets/shen/*.png assets/stage/*.png assets/fx/*.png; do
+  for f in assets/shen/*.png assets/olaf/*.png assets/stage/*.png assets/fx/*.png; do
     case $f in *-check.png) continue;; esac
     k=${f#assets/}; k=${k%.png}
     printf 'ASSETS.img["%s"]="data:image/png;base64,' "$k"; base64 -w0 "$f"; echo '";'

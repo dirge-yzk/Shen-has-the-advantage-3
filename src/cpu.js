@@ -1,9 +1,9 @@
 // CPU。相手の様子は少し遅れて見る（反応の遅れ）。乱数は自分の種から作るので、結果は毎回同じ。
 
 const CPU_LEVEL = {
-  easy: { delay: 18, guard: .45, read: .5, aa: .25, poke: .05, jump: .008, punish: .3, parry: .1, dash: .01, throw: .03, tech: .2, airDash: .015 },
-  normal: { delay: 13, guard: .7, read: .7, aa: .55, poke: .08, jump: .01, punish: .6, parry: .2, dash: .015, throw: .06, tech: .4, airDash: .03 },
-  hard: { delay: 9, guard: .88, read: .85, aa: .8, poke: .1, jump: .012, punish: .85, parry: .25, dash: .02, throw: .08, tech: .65, airDash: .04 },
+  easy: { delay: 18, guard: .45, read: .5, aa: .25, poke: .05, jump: .008, punish: .3, parry: .1, dash: .01, throw: .03, tech: .2, airDash: .015, zone: .02, charge: .008 },
+  normal: { delay: 13, guard: .7, read: .7, aa: .55, poke: .08, jump: .01, punish: .6, parry: .2, dash: .015, throw: .06, tech: .4, airDash: .03, zone: .04, charge: .015 },
+  hard: { delay: 9, guard: .88, read: .85, aa: .8, poke: .1, jump: .012, punish: .85, parry: .25, dash: .02, throw: .08, tech: .65, airDash: .04, zone: .05, charge: .02 },
 }
 
 function makeCpu(seed, level = 'normal') {
@@ -60,6 +60,28 @@ function cpuInput(G, idx, m) {
     return out
   }
 
+  // 飛んでくる斧：一度だけ、守るか（シェンは跳ぶかダッシュですり抜けるか）を決める
+  if (G.proj.length) {
+    const ax = G.proj.find(x => x.o !== idx && Math.sign(x.vx) === Math.sign(me.x - x.x) && Math.abs(x.x - me.x) < Math.abs(x.vx) * k.delay + 50)
+    if (ax) {
+      if (m.seenAxe !== ax) {
+        m.seenAxe = ax
+        const r = cpuRand(m)
+        m.axeAs = r < k.guard ? 'guard' : me.ch === 'shen' && r < k.guard + .08 ? 'dash' : me.ch === 'shen' && r < k.guard + .14 ? 'jump' : null
+        if (m.axeAs === 'dash' && Math.abs(ax.x - me.x) > 120) m.axeAs = 'guard'
+      }
+      if (m.axeAs && (canAct(me) || me.st === 'block')) {
+        const from = ax.x > me.x ? 1 : -1
+        if (m.axeAs === 'guard') { hold(-from); return out }
+        if (canAct(me)) {
+          if (m.axeAs === 'dash') { hold(from); out.s = 1 } else { out.u = 1; hold(from) }
+          m.axeAs = null
+          return out
+        }
+      }
+    }
+  }
+
   // 相手の攻撃が見えたら、一度だけ守り方を決める
   const threat = o.st === 'atk' && o.mv && o.mv.kind === 'strike' && dist < reachOf(o.mv) + 40
   const air = o.st === 'air' || (o.st === 'atk' && o.mv && o.mv.air)
@@ -70,7 +92,7 @@ function cpuInput(G, idx, m) {
       if (cpuRand(m) < k.guard) {
         const right = o.mv.guard === 'crouch' ? 'low' : o.mv.guard === 'stand' ? 'high' : (cpuRand(m) < .5 ? 'low' : 'high')
         as = cpuRand(m) < k.read ? right : (right === 'low' ? 'high' : 'low')
-        if (canAct(me) && cpuRand(m) < k.parry) as = right === 'low' ? 'parryLow' : 'parryHigh'
+        if (canAct(me) && me.ch === 'shen' && cpuRand(m) < k.parry) as = right === 'low' ? 'parryLow' : 'parryHigh'
       }
       m.guardAs = as
     }
@@ -91,6 +113,14 @@ function cpuInput(G, idx, m) {
   // 続けている動きがあれば続ける
   if (m.plan && G.f < m.until) { Object.assign(out, m.plan(me, toward)); return out }
   m.plan = null
+  // オラフ：溜め終わったら、突進か跳び込み
+  if (m.after) {
+    const a = m.after; m.after = null
+    if (canAct(me)) {
+      if (a === 'rush') { hold(-toward); out.s = 1 } else { out.d = 1; out.s = 1 }
+      return out
+    }
+  }
 
   if (!canAct(me)) {
     if (me.st === 'air' && !me.helpless) {
@@ -103,7 +133,7 @@ function cpuInput(G, idx, m) {
   // 相手が飛んで近づいてくるなら対空（ときどき空中の相手を当身で待つ）
   if (air && o.y > 15 && (dist < 70 || (dist < 120 && Math.sign(o.vx) === -toward))) {
     if (cpuRand(m) < k.aa / 8) { hold(-toward); out.a = 1; return out }
-    if (cpuRand(m) < k.parry / 10) { out.s = 1; return out }
+    if (me.ch === 'shen' && cpuRand(m) < k.parry / 10) { out.s = 1; return out }
   }
   // 当身の空振りは投げで返す
   const parryWhiff = o.st === 'atk' && o.mv && o.mv.kind === 'parry' && !o.mv.air && o.t > o.mv.startup + 4
@@ -121,7 +151,23 @@ function cpuInput(G, idx, m) {
     out.a = 1; out.s = 1; return out
   }
   // 中間距離からダッシュ。派生は、手前で斬る・通り抜けて斬る・つかむ・当身・何もしない
-  if (dist > 160 && dist < 300 && cpuRand(m) < k.dash) {
+  if (me.ch === 'olaf') {
+    // 離れていれば斧を投げる（その種類の斧が飛んでいなければ）
+    const mine = kind => G.proj.some(x => x.o === idx && x.kind === kind)
+    if (dist > 200 && cpuRand(m) < k.zone) {
+      if (!mine('straight') && (dist > 240 || cpuRand(m) < .5)) { hold(toward); out.s = 1; return out }
+      if (!mine('arc')) { out.s = 1; return out }
+    }
+    // 後ろか下を溜めてから、突進か跳び込み
+    if (dist > 110 && dist < 300 && cpuRand(m) < k.charge) {
+      const rush = dist < 260 && cpuRand(m) < .7
+      m.plan = rush ? (me, t) => (t > 0 ? { l: 1 } : { r: 1 }) : () => ({ d: 1 })
+      m.until = G.f + SIM.CHARGE + 3; m.after = rush ? 'rush' : 'leap'
+      Object.assign(out, m.plan(me, toward))
+      return out
+    }
+  }
+  if (me.ch === 'shen' && dist > 160 && dist < 300 && cpuRand(m) < k.dash) {
     hold(toward); out.s = 1
     const r = cpuRand(m)
     const act = r < .5 ? 'slash' : r < .72 ? 'grab' : r < .82 ? 'parry' : 'none'
@@ -130,9 +176,11 @@ function cpuInput(G, idx, m) {
     return out
   }
   // 間合いに入っていれば技を振る
-  if (dist < 150 && cpuRand(m) < k.poke) {
+  // 技を振る間合いはキャラごと（CHARS の cpu）
+  const C = me.c.cpu || {}
+  if (dist < (C.poke || 150) && cpuRand(m) < k.poke) {
     const r = cpuRand(m)
-    if (dist < 120 && r < .3) out.d = 1
+    if (dist < (C.low || 120) && r < .3) out.d = 1
     else if (r < .6) hold(toward)
     out.a = 1
     return out
@@ -145,7 +193,7 @@ function cpuInput(G, idx, m) {
   // 間合いの近くでは、先にガードを固めるか、当身で待つ（見てからでは間に合わない技があるため）
   const r = cpuRand(m)
   if (dist < 175 && canAct(foe) && r < k.guard * .18) {
-    if (cpuRand(m) < k.parry * .6) { out.s = 1; if (cpuRand(m) < .35) out.d = 1; return out }
+    if (me.ch === 'shen' && cpuRand(m) < k.parry * .6) { out.s = 1; if (cpuRand(m) < .35) out.d = 1; return out }
     const low = cpuRand(m) < .45
     m.plan = (me, t) => ({ ...(t > 0 ? { l: 1 } : { r: 1 }), d: low ? 1 : 0 })
     m.until = G.f + 8 + Math.floor(cpuRand(m) * 10)
@@ -153,7 +201,7 @@ function cpuInput(G, idx, m) {
     return out
   }
   // 歩いて間合いを調整する
-  const want = 150 + (cpuRand(m) - .5) * 60
+  const want = ((C.want && C.want[foe.ch]) || 150) + (cpuRand(m) - .5) * 60
   if (dist > want + 10) m.plan = (me, t) => (t > 0 ? { r: 1 } : { l: 1 })
   else if (dist < want - 40 && r < .4) m.plan = (me, t) => (t > 0 ? { l: 1 } : { r: 1 })
   else if (r < .2) m.plan = () => ({ d: 1 })
