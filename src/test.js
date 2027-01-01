@@ -990,6 +990,12 @@ function threshTests(check) {
     })
     check('thresh chain: parried at long range, counter reaches', ev.some(e => e.k === 'parry') && G.p[0].hp < SIM.HP && near !== null && near < 130, { near, hp: G.p[0].hp })
   }
+  {
+    // 届く距離の境目：鎖は体から 260、フックは 220 まで（相手の体の幅のぶん、少し遠くまで当たる）
+    const reachOf = dir => { let best = 0; for (let d = 200; d <= 340; d += 5) { const G = testGame(1, 'thresh', 'shen'); place(G, 100, 100 + d); G.p[0].gauge = 40; const ev = runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, [dir]: f === 1 ? 1 : 0 }), () => ({})); if (ev.some(e => e.k === 'hit' && e.p === 1)) best = d } return best }
+    const rc = reachOf('r'), rh = reachOf('l'), T = CHARS.thresh.moves
+    check('thresh chain/hook reach from the body = tip (+ foe width)', rc > T.chainThrow.tip && rc <= T.chainThrow.tip + 45 && rh > T.hookThrow.tip && rh <= T.hookThrow.tip + 45, { rc, rh })
+  }
   // 5. フック
   const hookAt = (dist, f2, vs = 'shen', gauge = 40) => {
     const G = testGame(1, 'thresh', vs); place(G, 250, 250 + dist); G.p[0].gauge = gauge
@@ -1167,6 +1173,8 @@ const THRESH_SCENES = [
   ['フックの振りかぶり 2（頭の上）', olafScene('thresh', 'shen', 250, 450, f => ({ s: f === 1 ? 1 : 0, l: f === 1 ? 1 : 0 }), () => ({}), 10, G => { G.p[0].gauge = 40 })],
   ['コマ投げ（鎖が伸びる）', olafScene('thresh', 'shen', 250, 450, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 9)],
   ['コマ投げ（引き寄せ・鎖が掛かる）', olafScene('thresh', 'shen', 250, 360, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 22)],
+  ['コマ投げ（頭上で回す・鎖）', olafScene('thresh', 'shen', 250, 360, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 32)],
+  ['コマ投げ（放り投げる・鎖）', olafScene('thresh', 'shen', 250, 360, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 40)],
   ['N 攻撃（鉤爪・代わりの絵）', olafScene('thresh', 'shen', 300, 390, f => ({ a: f === 1 ? 1 : 0 }), () => ({}), 7)],
   ['ゲージ満タン', olafScene('thresh', 'thresh', 250, 450, f => ({ s: f >= 1 && f <= 85 ? 1 : 0 }), f => ({ s: f >= 1 && f <= 50 ? 1 : 0 }), 95)],
 ]

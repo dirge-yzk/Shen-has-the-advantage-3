@@ -351,7 +351,7 @@ const CHARS = {
       // 鎖を伸ばす：物理。先だけが当たる。鎖全体に「止められる判定」（相手の攻撃・弾が触れると戻る）
       chainThrow: {
         kind: 'chain', mode: 'extend', sheet: 'thresh/chain-throw', cells: [0, 1, 2], dur: [5, 1, 10], hitCell: 1,
-        wind0: 5, outCell: 1, recCell: 2, rec: 10, from: handOf('thresh/chain-throw', 1, [85, 64]), tipY: 64, reach: 175, speed: [14, 20], back: 22, // 鎖の先は体から 85+175＝260
+        wind0: 5, outCell: 1, recCell: 2, rec: 10, from: handOf('thresh/chain-throw', 1, [85, 64]), tipY: 64, tip: 260, speed: [14, 20], back: 22, // tip：体の真ん中から鎖の先まで
         dmg: [9, 12], guard: 'any', onBlock: -6, down: true,
       },
       // フック：弾。鎖を後ろへ回してから投げる。当たれば（ガードされても）引き寄せて、スレッシュが有利
@@ -359,7 +359,7 @@ const CHARS = {
         kind: 'chain', mode: 'hook', sheet: 'thresh/hook-throw', cells: [0, 1, 2, 3], dur: [8, 5, 1, 12], hitCell: 2,
         wind0: 8, outCell: 2, pullCell: 3, recCell: 3, rec: 12, from: handOf('thresh/hook-throw', 2, [80, 100]),
         // 振りかぶりで、鎖を一度、体の後ろへ回す（ゲームで描く）。手の位置は振りかぶりの 2 コマ
-        windHand: [handOf('thresh/hook-throw', 0, [-52, 116]), handOf('thresh/hook-throw', 1, [-35, 146])], tipY: 75, reach: 140, speed: [12, 17], back: 16, // 鎖の先は体から 80+140＝220
+        windHand: [handOf('thresh/hook-throw', 0, [-52, 116]), handOf('thresh/hook-throw', 1, [-35, 146])], tipY: 75, tip: 220, speed: [12, 17], back: 16,
         pullTo: 70, dmg: [5, 7], adv: 8, blockAdv: 4,
       },
       // 下スキル：コマ投げ。遠くまで届き、ダメージも大きい。投げ抜けできる。外すと隙が大きい
@@ -418,3 +418,6 @@ for (const c of Object.values(CHARS)) for (const [id, m] of Object.entries(c.mov
     m.active = m.activeLen || m.dur[m.hitCell]
   }
 }
+
+// 鎖の伸びる長さ（手から先）は、体から先までの距離 tip から決める。絵が変わって手の位置が動いても、届く距離は変わらない
+for (const id of ['chainThrow', 'hookThrow']) { const m = CHARS.thresh.moves[id]; m.reach = m.tip - m.from[0] }
