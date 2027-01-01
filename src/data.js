@@ -140,7 +140,7 @@ const CHARS = {
   olaf: {
     name: 'オラフ',
     // CPU が技を振る間合い・下段を混ぜる間合い・保つ間合い（相手ごと。手の長いシェンには、斧が届く遠めで待つ）
-    cpu: { poke: 150, low: 120, want: { shen: 220 } },
+    cpu: { poke: 150, low: 120, want: { shen: 220, olaf: 150, thresh: 150 } },
     walkF: 1.4, walkB: 1.1,
     jumpV: 6.8, gravity: .36, jumpF: 2.4, jumpB: 2.2, airCtl: .05, airCtlMax: .4,
     push: { w: 24, h: 90, airY: 40, airH: 80 },
@@ -256,7 +256,7 @@ const CHARS = {
   thresh: {
     name: 'スレッシュ',
     // 手の長い鎖で、遠めから振る
-    cpu: { poke: 190, low: 190, want: { shen: 200, olaf: 200, thresh: 190 } },
+    cpu: { poke: 160, low: 180, want: { shen: 200, olaf: 170, thresh: 180 } },
     walkF: 1.3, walkB: 1.0,
     jumpV: 7.0, gravity: .36, jumpF: 2.6, jumpB: 2.4, airCtl: .06, airCtlMax: .45,
     push: { w: 20, h: 90, airY: 40, airH: 80 },
@@ -282,9 +282,9 @@ const CHARS = {
     moves: {
       // N 攻撃：短く持った鎖で、すばやく前を払う（隙が少ない）
       jab: {
-        sheet: 'thresh/jab', cells: [0, 1, 2, 3], dur: [3, 3, 3, 10], hitCell: 1,
-        dmg: 6, guard: 'any', onHit: 2, onBlock: -1,
-        box: [40, 80, 160, 125], ext: [24, 85, 90, 115],
+        sheet: 'thresh/jab', cells: [0, 1, 2, 3], dur: [5, 3, 3, 11], hitCell: 1,
+        dmg: 5, guard: 'any', onHit: 1, onBlock: -2,
+        box: [40, 80, 140, 125], ext: [24, 85, 90, 115],
       },
       // 前 攻撃：鎖を頭上で回してから、前へ大きく横なぎ（範囲が広い。振りが大きく隙も大きい）
       wideSwing: {
@@ -300,9 +300,9 @@ const CHARS = {
       },
       // 下 攻撃：鎖を床すれすれに長く払う下段（長いが、後隙が大きい）
       lowChain: {
-        sheet: 'thresh/low-chain', cells: [0, 1, 2, 3], dur: [5, 5, 6, 16], hitCell: 2,
-        dmg: 6, guard: 'crouch', onHit: -2, onBlock: -10, crouching: true,
-        box: [40, 0, 230, 30], ext: [26, 0, 150, 30],
+        sheet: 'thresh/low-chain', cells: [0, 1, 2, 3], dur: [7, 5, 6, 16], hitCell: 2,
+        dmg: 5, guard: 'crouch', onHit: -2, onBlock: -12, crouching: true,
+        box: [40, 0, 200, 30], ext: [26, 0, 150, 30],
       },
       // 空中 攻撃（どの向きでも）：斜め前下へ鎖（先だけ当たる）。鎖を戻す前に着地すると、大きな着地の隙
       airChain: {

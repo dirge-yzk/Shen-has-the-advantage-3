@@ -191,7 +191,7 @@ function cpuInput(G, idx, m) {
     }
   }
   if (me.ch === 'thresh' && dist < 115 && canAct(foe) && cpuRand(m) < k.poke * .25) { out.d = 1; out.s = 1; return out } // コマ投げ
-  if (me.ch === 'thresh' && dist > 130 && dist < 280 && cpuRand(m) < k.zone) {
+  if (me.ch === 'thresh' && dist > 140 && dist < 280 && cpuRand(m) < k.zone * (foe.ch === 'olaf' ? .6 : 1)) {
     // 離れていれば鎖を回す。ためたゲージが残っていれば、すぐ使うこともある
     const g = me.gauge
     m.spinGoal = g >= SIM.GAUGE_HALF && cpuRand(m) < .5 ? g : cpuRand(m) < .6 ? SIM.GAUGE_HALF : SIM.GAUGE
