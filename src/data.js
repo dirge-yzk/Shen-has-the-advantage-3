@@ -7,6 +7,15 @@
 // 絵のコマ数（絵が描き直されてコマが増えたときに合わせるため）
 const nFrames = k => (typeof ASSETS !== 'undefined' && ASSETS.meta[k] && ASSETS.meta[k].frames) ? ASSETS.meta[k].frames.length : 0
 
+// 絵のメモにある鎖を握った手の位置（hand）を、足元からの [前, 上] に直す。なければ fb（今の絵から測った値）
+const handOf = (k, cell, fb) => {
+  const M = typeof ASSETS !== 'undefined' && ASSETS.meta[k]
+  if (!M || !M.hand || !M.hand[cell]) return fb
+  return [M.hand[cell][0] - M.anchor[0], M.anchor[1] - M.hand[cell][1]]
+}
+// スレッシュの描き直した絵（鎖回しの JSON に hand がある）が来ているか。来るまでは、今ある絵で代わりにする
+const THRESH_NEW = typeof ASSETS !== 'undefined' && !!(ASSETS.meta['thresh/spin'] && ASSETS.meta['thresh/spin'].hand)
+
 const CHARS = {
   shen: {
     name: 'シェン',
@@ -256,7 +265,8 @@ const CHARS = {
   thresh: {
     name: 'スレッシュ',
     // 手の長い鎖で、遠めから振る
-    cpu: { poke: 160, low: 180, want: { shen: 200, olaf: 170, thresh: 180 } },
+    // pokeRate：近くで技を振る多さ（ほかのキャラの何倍か）。instant：ゲージがあるとき、回さずにすぐ出す割合
+    cpu: { poke: 160, low: 180, pokeRate: .25, instant: .6, want: { shen: 200, olaf: 170, thresh: 180 } },
     walkF: 1.3, walkB: 1.0,
     jumpV: 7.0, gravity: .36, jumpF: 2.6, jumpB: 2.4, airCtl: .06, airCtlMax: .45,
     push: { w: 20, h: 90, airY: 40, airH: 80 },
@@ -281,10 +291,15 @@ const CHARS = {
     },
     moves: {
       // N 攻撃：短く持った鎖で、すばやく前を払う（隙が少ない）
-      jab: {
+      // N 攻撃：鉤爪の手甲で、すぐ前を引っかく（フックは使わない）。新しい絵が来るまでは、つかみの絵で代わりにする
+      jab: THRESH_NEW ? {
         sheet: 'thresh/jab', cells: [0, 1, 2, 3], dur: [5, 3, 3, 11], hitCell: 1,
-        dmg: 5, guard: 'any', onHit: 1, onBlock: -2,
-        box: [40, 80, 140, 125], ext: [24, 85, 90, 115],
+        dmg: 5, guard: 'any', onHit: 2, onBlock: -1,
+        box: [30, 75, 100, 122], ext: [24, 80, 70, 115],
+      } : {
+        sheet: 'thresh/grab', cells: [0, 1, 2], dur: [5, 3, 14], hitCell: 1,
+        dmg: 5, guard: 'any', onHit: 2, onBlock: -1,
+        box: [30, 75, 100, 122], ext: [24, 80, 70, 115],
       },
       // 前 攻撃：鎖を頭上で回してから、前へ大きく横なぎ（範囲が広い。振りが大きく隙も大きい）
       wideSwing: {
@@ -325,23 +340,33 @@ const CHARS = {
       },
       // 地上スキル（N・前・後ろ）：K を押し続けて鎖を回す（ゲージが増える。歩ける。ガードはできない）。
       // 離したフレームの向きで、前＝鎖を伸ばす、後ろ＝フック、N・下＝何もしない（ゲージ半分以上で出る）
-      spin: { kind: 'spin', sheet: 'thresh/spin', cells: [0, 1, 2, 3], dur: [999], walk: [1, .8], walkSheet: 'thresh/spin-walk' },
+      // 鎖は頭の上で、フックを水平に振り回す。頭の上に当たり判定（対空）。立っている相手には届かない高さ。
+      // 新しい絵が来るまでは、コマ投げの「頭上で回す」コマで代わりにする
+      spin: {
+        kind: 'spin', sheet: THRESH_NEW ? 'thresh/spin' : 'thresh/chain-grab', cells: THRESH_NEW ? [0, 1, 2, 3] : [2], dur: [999],
+        walk: [1, .8], walkSheet: THRESH_NEW ? 'thresh/spin-walk' : null,
+        hand: THRESH_NEW ? handOf('thresh/spin', 0, [10, 175]) : [1, 154], radius: 80, lap: 16,
+        hitFrom: 8, rehit: 20, dmg: 4, guard: 'any', down: true, blockStun: 12,
+      },
       // 鎖を伸ばす：物理。先だけが当たる。鎖全体に「止められる判定」（相手の攻撃・弾が触れると戻る）
       chainThrow: {
         kind: 'chain', mode: 'extend', sheet: 'thresh/chain-throw', cells: [0, 1, 2], dur: [5, 1, 10], hitCell: 1,
-        wind0: 5, outCell: 1, recCell: 2, rec: 10, from: [85, 64], tipY: 64, reach: 175, speed: [14, 20], back: 22, // 鎖の先は体から 85+175＝260
+        wind0: 5, outCell: 1, recCell: 2, rec: 10, from: handOf('thresh/chain-throw', 1, [85, 64]), tipY: 64, reach: 175, speed: [14, 20], back: 22, // 鎖の先は体から 85+175＝260
         dmg: [9, 12], guard: 'any', onBlock: -6, down: true,
       },
       // フック：弾。鎖を後ろへ回してから投げる。当たれば（ガードされても）引き寄せて、スレッシュが有利
       hookThrow: {
         kind: 'chain', mode: 'hook', sheet: 'thresh/hook-throw', cells: [0, 1, 2, 3], dur: [8, 5, 1, 12], hitCell: 2,
-        wind0: 8, outCell: 2, pullCell: 3, recCell: 3, rec: 12, from: [80, 100], tipY: 75, reach: 140, speed: [12, 17], back: 16, // 鎖の先は体から 80+140＝220
-        pullTo: 70, dmg: [5, 7], adv: 3,
+        wind0: 8, outCell: 2, pullCell: 3, recCell: 3, rec: 12, from: handOf('thresh/hook-throw', 2, [80, 100]),
+        // 振りかぶりで、鎖を一度、体の後ろへ回す（ゲームで描く）。手の位置は振りかぶりの 2 コマ
+        windHand: [handOf('thresh/hook-throw', 0, [-52, 116]), handOf('thresh/hook-throw', 1, [-35, 146])], tipY: 75, reach: 140, speed: [12, 17], back: 16, // 鎖の先は体から 80+140＝220
+        pullTo: 70, dmg: [5, 7], adv: 8, blockAdv: 4,
       },
       // 下スキル：コマ投げ。遠くまで届き、ダメージも大きい。投げ抜けできる。外すと隙が大きい
       chainGrab: {
         kind: 'grab', sheet: 'thresh/chain-grab', cells: [0, 0, 0], dur: [10, 2, 28], hitCell: 1,
         range: 120, throw: 'chainSlam',
+        hands: [0, 1, 2, 3, 4].map(i => handOf('thresh/chain-grab', i, [[85, 92], [30, 82], [1, 154], [82, 89], [-25, 76]][i])),
       },
       // 鎖で縛って引き寄せ、頭の上で回して前へ投げ飛ばす（相手は約 200 先に落ちる）
       chainSlam: {
@@ -355,11 +380,13 @@ const CHARS = {
       // 動いている間は攻撃できない。鎖に攻撃や斧が触れると止まって落ちる
       airHook: {
         kind: 'airhook', air: true, sheet: 'thresh/air-hook', cells: [0, 1, 2], dur: [6, 10, 8],
-        from: [60, 100], reach: 150, rise: 40, out: 25, pull: 15, after: 8, ceil: 210,
+        from: handOf('thresh/air-hook', 0, [60, 100]), reach: 150, rise: 40, out: 25, pull: 15, after: 8, ceil: 210,
       },
     },
     pickMove: (G, p, air, R) => air ? 'airChain' : R.down ? 'lowChain' : R.back ? 'chainUp' : R.fwd ? 'wideSwing' : 'jab',
-    pickSkill: (G, p, air, R) => air ? 'airHook' : R.down ? 'chainGrab' : 'spin',
+    // ゲージが半分以上あれば、前か後ろ＋K ですぐ出る。なければ回す
+    pickSkill: (G, p, air, R) => air ? 'airHook' : R.down ? 'chainGrab'
+      : (R.fwd || R.back) && p.gauge >= SIM.GAUGE_HALF ? (R.fwd ? 'chainThrow' : 'hookThrow') : 'spin',
   },
 }
 

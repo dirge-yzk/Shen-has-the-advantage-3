@@ -81,7 +81,7 @@ function readButtons(p) {
 function startMove(G, p, id, o) {
   const m = p.c.moves[id]
   p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
-  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.aimT = 0; p.parryFromDash = false; p.leapRise = false; p.chain = null
+  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.aimT = 0; p.parryFromDash = false; p.leapRise = false; p.chain = null; p.spinCd = 0
   if (!m.air) p.vx = 0
   if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
   if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
@@ -95,6 +95,7 @@ function startSkill(G, p, R, air) {
   if (id === 'rush') { p.armorUsed = false; p.chg.l = p.chg.r = 0 }
   if (id === 'leap') p.chg.d = 0
   startMove(G, p, id)
+  if (p.mv.kind === 'chain') initChain(p)
   if (id === 'airHook') {
     // 後ろへ投げるときは、そちらを向く。投げる先は決めた所（斜め上）で動かない
     const m = p.mv
@@ -177,7 +178,7 @@ function endMove(p, R) { setSt(p, R.down ? 'crouch' : 'idle'); p.mv = null }
 function runMove(G, p, o, R) {
   const m = p.mv, t = p.t
   // 先に押した技を、3 フレーム以内ならつかみに切り替える（地上だけ）
-  if (!m.air && p.gbuf > 0 && t <= SIM.GRAB_WIN && ['strike', 'parry', 'dash', 'toss', 'rush', 'leap', 'spin'].includes(m.kind)) {
+  if (!m.air && p.gbuf > 0 && t <= SIM.GRAB_WIN && ['strike', 'parry', 'dash', 'toss', 'rush', 'leap', 'spin', 'chain'].includes(m.kind)) {
     startMove(G, p, 'grab'); return
   }
   switch (m.kind) {
@@ -317,6 +318,8 @@ function runMove(G, p, o, R) {
       // K を押している間は鎖を回し、ゲージが増える。相手の方を向き、前後に歩ける（下で止まる）
       if (o.x !== p.x) p.face = o.x > p.x ? 1 : -1
       const Q = rel(p)
+      // 頭の上の当たり判定は、一度当たると rehit フレームのあいだ消える
+      if (p.hitDone && ++p.spinCd >= m.rehit) { p.hitDone = false; p.spinCd = 0 }
       if (p.inp.s) {
         const d = Q.down ? 0 : Q.fwd ? 1 : Q.back ? -1 : 0
         p.vx = d * p.face * (d > 0 ? m.walk[0] : m.walk[1]); p.walkDir = d
@@ -326,11 +329,7 @@ function runMove(G, p, o, R) {
       // 離した：そのフレームの向きだけで決める（直前の向きは見ない。N で離してすぐガードできるように）
       p.vx = 0
       const lv = p.gauge >= SIM.GAUGE ? 2 : p.gauge >= SIM.GAUGE_HALF ? 1 : 0
-      if (lv && (Q.fwd || Q.back)) {
-        startMove(G, p, Q.fwd ? 'chainThrow' : 'hookThrow')
-        p.chain = { len: 0, ph: 'wind', lv }; p.gauge = 0
-        break
-      }
+      if (lv && (Q.fwd || Q.back)) { startMove(G, p, Q.fwd ? 'chainThrow' : 'hookThrow'); initChain(p); break }
       endMove(p, Q)
       break
     }
@@ -355,6 +354,8 @@ function runMove(G, p, o, R) {
       p.vx = 0
       const c = p.chain
       if (!c) { endMove(p, R); break }
+      // ゲージは、つかみに切り替えられる間（3 フレーム）を過ぎてから使う
+      if (t === SIM.GRAB_WIN + 1) p.gauge = 0
       if (t === m.startup) { c.ph = 'out'; c.len = 0; G.ev.push({ k: 'toss', p: p.idx }) }
       if (c.ph === 'out' && c.len >= m.reach) c.ph = 'back'
       if (c.ph === 'out') c.len = Math.min(m.reach, c.len + m.speed[c.lv - 1])
@@ -511,6 +512,12 @@ function hitBox(p) {
   if (p.st !== 'atk' || p.hitDone) return null
   const m = p.mv
   if (m.kind === 'leap') return p.leapPh === 'rise' && !p.leapRise ? worldBox(p, m.riseBox) : p.leapPh === 'dive' ? worldBox(p, m.diveBox) : null
+  // 鎖回し：頭の上でフックが回る輪（K を押している間だけ）
+  if (m.kind === 'spin') {
+    if (!p.inp.s || p.t < m.hitFrom) return null
+    const [hx, hy] = m.hand
+    return worldBox(p, [hx - m.radius - 5, hy - 12, hx + m.radius + 5, hy + 30])
+  }
   if (m.kind !== 'strike') return null
   const on = m.dive ? p.t >= m.startup : p.t >= m.startup && p.t < m.startup + m.active
   return on ? worldBox(p, m.box) : null
@@ -771,6 +778,10 @@ function shootDown(G) {
   G.proj = G.proj.filter(x => !x.dead)
 }
 // ---- スレッシュの鎖 ----
+// 鎖を伸ばす・フックを出す：ゲージの段（半分以上＝1、満タン＝2）を決める。ゲージは少し後で使う（runMove）
+function initChain(p) {
+  p.chain = { len: 0, ph: 'wind', lv: p.gauge >= SIM.GAUGE ? 2 : 1 }
+}
 const chainBox = s => [Math.min(s.x0, s.x1), Math.min(s.y0, s.y1) - 8, Math.max(s.x0, s.x1), Math.max(s.y0, s.y1) + 8]
 function chainHits(G) {
   // 先に両方の当たりを決めてから、まとめて当てる（同じフレームの相打ちで 1P だけが勝たないように）
@@ -855,7 +866,7 @@ function pullStep(G, a, d, m, c) {
   d.x = Math.max(SIM.WALL, Math.min(SIM.STAGE - SIM.WALL, a.x + a.face * (m.from[0] + c.len)))
   d.y = Math.max(0, d.y - 8)
   if (c.len <= end) {
-    d.y = 0; d.pulled = false; d.stun = m.rec + m.adv
+    d.y = 0; d.pulled = false; d.stun = m.rec + (d.st === 'block' ? m.blockAdv : m.adv)
     c.ph = 'done'; c.len = 0; c.doneT = a.t
   }
 }

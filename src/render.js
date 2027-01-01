@@ -104,7 +104,7 @@ function pose(p) {
       if (m.kind === 'toss' && m.holdMax) return tossPose(p, m, t)
       if (m.kind === 'spin') {
         if (p.vx !== 0 && m.walkSheet && SHEETS[m.walkSheet]) { const i = Math.floor(t / 6) % 6; return [m.walkSheet, p.walkDir > 0 ? i : 5 - i] }
-        return [m.sheet, Math.floor(t / 5) % 4]
+        return [m.sheet, m.cells[Math.floor(t / 5) % m.cells.length]]
       }
       if (m.kind === 'airhook') { const ph = p.chain ? p.chain.ph : 'done'; return [m.sheet, ph === 'out' ? 0 : ph === 'pull' ? 1 : 2] }
       if (m.kind === 'chain') {
@@ -346,8 +346,44 @@ function drawAxeTail(ctx, x, cam) {
   ctx.restore()
 }
 // スレッシュの鎖：輪の絵を線に沿って並べ、先にフックを描く
-function drawChain(ctx, p, cam, alt) {
-  const c = chainSeg(p); if (!c) return
+// 見せるだけの鎖（当たりには使わない）：頭の上で回す鎖、フックの振りかぶり、コマ投げの鎖
+function chainVis(G, p) {
+  const s = chainSeg(p); if (s) return s
+  if (p.st !== 'atk') return null
+  const m = p.mv, t = p.t, f = p.face
+  const from = h => [p.x + f * h[0], p.y + h[1]]
+  if (m.kind === 'spin') {
+    // 水平な輪を横から見る：前後に大きく、上下は少しだけ動く
+    const [hx, hy] = from(m.hand), a = t * Math.PI * 2 / m.lap
+    return { x0: hx, y0: hy, x1: hx + f * m.radius * Math.cos(a), y1: hy + 10 + 8 * Math.sin(a) }
+  }
+  if (m.kind === 'chain' && m.mode === 'hook' && p.chain && p.chain.ph === 'wind') {
+    // 下の後ろ → 真後ろ → 頭の上 → 前の上、と体の後ろを回す
+    const [hx, hy] = from(m.windHand[t < m.wind0 ? 0 : 1]), k = Math.min(1, t / m.startup)
+    const th = (250 - 190 * k) * Math.PI / 180
+    return { x0: hx, y0: hy, x1: hx + f * 56 * Math.cos(th), y1: hy + 56 * Math.sin(th) }
+  }
+  if (m.kind === 'grab' && m.hands) {
+    // つかみに行く鎖：発生までに 120 まで伸び、外れたら戻る
+    const [hx, hy] = from(m.hands[0]), end = m.startup + m.active
+    const k = t < m.startup ? t / m.startup : t < end ? 1 : Math.max(0, 1 - (t - end) / 10)
+    if (k <= 0) return null
+    const len = (m.range - m.hands[0][0]) * k
+    return { x0: hx, y0: hy, x1: hx + f * len, y1: hy }
+  }
+  if (m.kind === 'throw' && p.c.moves.chainGrab && m.sheet === p.c.moves.chainGrab.sheet) {
+    // コマ投げ：手から、掛かった相手までの鎖
+    const d = G.p[1 - p.idx]
+    if (d.st !== 'thrown' || d.thrownBy !== p.idx) return null
+    let acc = 0, cell = 0
+    for (let i = 0; i < m.dur.length; i++) { cell = i; if (t < acc + m.dur[i]) break; acc += m.dur[i] }
+    const [hx, hy] = from(p.c.moves.chainGrab.hands[cell])
+    return { x0: hx, y0: hy, x1: d.x, y1: d.y + 60 }
+  }
+  return null
+}
+function drawChain(ctx, G, p, cam, alt) {
+  const c = chainVis(G, p); if (!c) return
   const L = SHEETS['thresh/chain-link'], H = SHEETS['thresh/hook']
   const x0 = c.x0 - cam, y0 = SIM.FLOOR - c.y0, x1 = c.x1 - cam, y1 = SIM.FLOOR - c.y1
   const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy)
@@ -396,7 +432,7 @@ function drawGame(ctx, G, opt = {}) {
     const alt = p.idx === 1 && G.p[0].ch === G.p[1].ch
     drawTrail(ctx, p.idx, cam)
     drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y - (dy || 0), face || p.face, alt)
-    if (p.ch === 'thresh') drawChain(ctx, p, cam, alt)
+    if (p.ch === 'thresh') drawChain(ctx, G, p, cam, alt)
     drawBarrier(ctx, p, cam, G.f)
     drawAxeGlow(ctx, p, cam, G.f)
   }

@@ -194,6 +194,8 @@ function cpuInput(G, idx, m) {
   if (me.ch === 'thresh' && dist > 140 && dist < 280 && cpuRand(m) < k.zone * (foe.ch === 'olaf' ? .6 : 1)) {
     // 離れていれば鎖を回す。ためたゲージが残っていれば、すぐ使うこともある
     const g = me.gauge
+    // ゲージが半分以上あれば、前か後ろ＋K ですぐ出すことが多い
+    if (g >= SIM.GAUGE_HALF && cpuRand(m) < (me.c.cpu.instant ?? .6)) { hold(dist > 200 || cpuRand(m) < .4 ? toward : -toward); out.s = 1; return out }
     m.spinGoal = g >= SIM.GAUGE_HALF && cpuRand(m) < .5 ? g : cpuRand(m) < .6 ? SIM.GAUGE_HALF : SIM.GAUGE
     m.spinWalk = cpuRand(m) < .3
     m.spinAs = dist > 200 || cpuRand(m) < .5 ? 'chain' : cpuRand(m) < .8 ? 'hook' : null
@@ -206,6 +208,15 @@ function cpuInput(G, idx, m) {
     const act = r < .5 ? 'slash' : r < .72 ? 'grab' : r < .82 ? 'parry' : 'none'
     const D = me.c.moves.dash
     m.dashAct = { act, at: D.moveFrom + Math.floor(cpuRand(m) * (D.moveTo - D.moveFrom)) }
+    return out
+  }
+  // スレッシュ：N 攻撃は近くだけ。離れていれば下攻撃か前攻撃
+  if (me.ch === 'thresh' && dist < 160 && cpuRand(m) < k.poke * (me.c.cpu.pokeRate || 1)) {
+    const r = cpuRand(m)
+    if (dist < 100) { if (r < .3) out.d = 1; else if (r < .6) hold(toward) }
+    else if (r < .35) out.d = 1
+    else hold(toward)
+    out.a = 1
     return out
   }
   // 間合いに入っていれば技を振る
