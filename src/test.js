@@ -1093,7 +1093,7 @@ function threshTests(check) {
     check('thresh air hook is stopped by an attack on the chain', !!stop, stop || {})
   }
   // 空中鎖の連打（跳ぶたびに 攻撃）に CPU が負け続けないか。前へ跳ぶ連打は着地を叩いて勝つ。
-  // 真上・後ろへの連打は、ガードして下がれば届かないので、倒されるラウンドが半分を超えない
+  // 真上・後ろへの連打は、倒されるラウンドが半分を超えず、試合も半分は勝つ（シェンは当身、オラフは斧、スレッシュは鎖で返す）
   {
     const bot = dir => (me, o, f) => {
       const b = noInput(), tw = o.x > me.x ? 1 : -1, d = dir * tw
@@ -1118,7 +1118,7 @@ function threshTests(check) {
         const r = spam(dir, foe, lv, s * 7 + 1, s % 2)
         S.rounds += r.rounds; S.cpuKo += r.cpuKo; S.cpuWins += r.cpuWon ? 1 : 0; S.matches++
       }
-      const ok = dir > 0 ? S.cpuWins === S.matches : S.cpuKo <= S.rounds / 2
+      const ok = dir > 0 ? S.cpuWins === S.matches : S.cpuKo <= S.rounds / 2 && S.cpuWins >= S.matches / 2
       check(`${lv} CPU is not shut out by jump ${name} + air chain spam`, ok, S)
     }
   }

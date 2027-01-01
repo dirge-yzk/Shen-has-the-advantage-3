@@ -26,7 +26,7 @@ function reachOf(mv) { return mv && mv.box ? mv.box[2] : 0 }
 
 // 遠くまで届く空中技（スレッシュの空中鎖）への守り。出るのが速く、見てからではガードが間に合わないので、
 // 跳んだのを見た時に守るかを決める。技を出し終えたら、着地に届きそうなら近づき、着地を予想して叩く。
-// 着地してすぐまた跳ぶのを繰り返されたら、着地を見た時から次の跳びを読んで守る
+// 着地してすぐまた跳ぶのを繰り返されたら、着地を見た時から次の跳びを読んで守る（シェンは当身で待つこともある）
 // 繰り返された回数 n だけ、外す見込みを減らす
 const learn = (p, n) => 1 - (1 - p) * Math.pow(.6, n)
 
@@ -41,10 +41,21 @@ function airWatch(G, me, foe, o, m, k, dist, toward, lag) {
     m.airRep = m.lastLand != null && G.f - m.lastLand < 24 ? (m.airRep || 0) + 1 : 0
     // 読んで守っている間に跳ばれたら、そのまま守る。繰り返されるほど守りやすくなる（慣れ）
     m.airAs = dist < reachOf(fa) + 70 && (m.readTo > G.f || cpuRand(m) < learn(k.guard, m.airRep)) ? 'guard' : null
+    // シェン：反応が速ければ（むずかしい）、跳んだのを見てから当身でも間に合う
+    if (m.airAs && me.ch === 'shen' && lag <= 10 && m.airRep >= 1 && canAct(me) && cpuRand(m) < learn(k.parry * 2, m.airRep - 1)) {
+      m.parryTo = G.f + 30
+      out.s = 1; return out
+    }
   }
   if (!up && m.jumpSeen) {
     m.jumpSeen = false; m.lastLand = G.f
     m.readTo = m.airRep >= 1 && cpuRand(m) < learn(k.read, m.airRep - 1) ? G.f + 24 : 0
+    // シェン：繰り返されていれば、着地を見た時に当身を出して、次の鎖を待つ（取れば、斬り返しが遠くまで届く）。
+    // 反応が遅いと（やさしい）、着地を見た時でも間に合わないので出さない
+    if (m.readTo && me.ch === 'shen' && lag <= 15 && canAct(me) && dist > 110 && cpuRand(m) < learn(k.parry * 2, m.airRep - 1)) {
+      m.parryTo = G.f + 30
+      out.s = 1; return out
+    }
   }
   if (!up) {
     // 次も跳ぶと読んで守る（近ければ読まずに、普段どおり）
@@ -96,7 +107,8 @@ function cpuInput(G, idx, m) {
   }
   m.techTried = false
   // 地上の当身の間は、方向を入れない（左右を押すとダッシュに移ってしまうため）
-  if (me.st === 'atk' && me.mv.kind === 'parry' && !me.mv.air) return out
+  // 空中鎖を読んで出した当身は、鎖が来るまで押し続ける
+  if (me.st === 'atk' && me.mv.kind === 'parry' && !me.mv.air) { if (m.parryTo > G.f) out.s = 1; return out }
   // オラフの斧投げ：決めた長さだけ K を押し続けて溜める（まっすぐは、ときどき溜めたまま前へ歩く）。
   // 山なりは、離す時まで下を押して投げ分ける
   if (me.st === 'atk' && me.mv.kind === 'toss' && me.mv.holdMax) {
