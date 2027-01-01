@@ -179,7 +179,7 @@ let trailF = -1, trailG = null
 function dashing(p) {
   if (p.st !== 'atk') return false
   const m = p.mv
-  if (m.kind === 'dash' || m.kind === 'airdash') return p.t >= m.moveFrom - 1 && p.t < m.moveTo + 2
+  if (m.kind === 'dash' || m.kind === 'airdash' || m.kind === 'rush') return p.t >= m.moveFrom - 1 && p.t < m.moveTo + 2
   return m.id === 'dashSlash' && p.t < 6
 }
 // 1フレームに1回、今の姿を残す（描く回数がフレームと合わなくてもよいように）
@@ -193,14 +193,14 @@ function recordTrails(G) {
       const [key, cell, face] = pose(p)
       T.push({ key, cell, face: face || p.face, x: p.x, y: p.y })
       const m = p.mv
-      if (m.kind === 'dash' && G.stop === 0) {
-        const back = -p.face * p.dashDir
+      if ((m.kind === 'dash' || m.kind === 'rush') && G.stop === 0) {
+        const back = -p.face * (m.kind === 'rush' ? 1 : p.dashDir)
         if (p.t === m.moveFrom) for (let i = 0; i < 4; i++) FX.push({ k: 'dust', x: p.x + back * (6 + i * 5), y: 2, vx: back * (.4 + i * .3), vy: .3 + i * .1, t: 0, life: 18 + i * 3, r: 3 + i })
         else if (p.t % 3 === 0 && p.t < m.moveTo) FX.push({ k: 'dust', x: p.x + back * 10, y: 2, vx: back * .5, vy: .25, t: 0, life: 16, r: 3 })
         if (p.t === m.moveTo) for (let i = 0; i < 3; i++) FX.push({ k: 'dust', x: p.x - back * (14 + i * 4), y: 2, vx: -back * (.5 + i * .3), vy: .35, t: 0, life: 18, r: 3 + i })
       }
     } else T.push(null)
-    if (T.length > 10) T.shift()
+    if (T.length > 14) T.shift()
   }
 }
 // 青い影の絵（残像用）。シートごとに1回だけ作る
@@ -209,18 +209,22 @@ function ghostSheet(s) {
   const c = document.createElement('canvas'); c.width = s.img.width; c.height = s.img.height
   const g = c.getContext('2d')
   g.drawImage(s.img, 0, 0)
-  g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgb(110,170,255)'; g.fillRect(0, 0, c.width, c.height)
+  // シェンは青、オラフ（突進）は赤
+  g.globalCompositeOperation = 'source-atop'; g.fillStyle = s.key && s.key.startsWith('olaf/') ? 'rgb(255,110,60)' : 'rgb(110,170,255)'; g.fillRect(0, 0, c.width, c.height)
   return (s.ghost = c)
 }
 function drawTrail(ctx, idx, cam) {
   const T = TRAIL[idx]
+  // オラフの突進は、残像どうしの間を広めに取る（重なって、ただのもやに見えないように）
+  const last = T[T.length - 1], wide = last && last.key.startsWith('olaf/')
   for (let age = 8; age >= 2; age -= 2) {
-    const e = T[T.length - 1 - age]
+    const e = T[T.length - 1 - (wide ? age + (age >> 1) : age)]
     if (!e) continue
     const s = SHEETS[e.key]; if (!s) continue
     const cell = Math.max(0, Math.min(e.cell, s.n - 1))
     const sx = cell % s.cols * s.w, sy = Math.floor(cell / s.cols) * s.h
-    ctx.save(); ctx.globalAlpha = .5 - age * .05
+    // オラフの突進の残像は、体が大きく色も暗いので濃いめに
+    ctx.save(); ctx.globalAlpha = (e.key.startsWith('olaf/') ? .75 : .5) - age * .05
     ctx.translate(Math.round(e.x - cam), Math.round(SIM.FLOOR - e.y)); ctx.scale(e.face, 1)
     ctx.drawImage(ghostSheet(s), sx, sy, s.w, s.h, -s.ax, -s.ay, s.w, s.h)
     ctx.restore()
@@ -285,10 +289,36 @@ function drawBarrier(ctx, p, cam, f) {
   drawShield(ctx, Math.round(p.x - cam + p.face * 12), Math.round(SIM.FLOOR - p.y - cy), p.face, s, cell, blink ? .45 : 1, f)
 }
 
-// 飛んでいる斧。回しながら描く
+// 斧を溜めている間は、手の斧が光る（溜めるほど大きく）
+function drawAxeGlow(ctx, p, cam, f) {
+  if (p.st !== 'atk' || p.mv.kind !== 'toss' || !p.mv.glow || !p.holdT || p.t >= p.mv.startup) return
+  const m = p.mv, k = p.holdT / m.holdMax
+  const x = Math.round(p.x - cam + p.face * m.glow[0]), y = Math.round(SIM.FLOOR - p.y - m.glow[1])
+  const r = 8 + k * 14 + (f % 4 < 2 ? 1 : 0)
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+  g.addColorStop(0, 'rgba(255,240,180,' + (.5 + k * .4) + ')'); g.addColorStop(.5, 'rgba(255,150,60,' + (.3 + k * .3) + ')'); g.addColorStop(1, 'rgba(255,90,30,0)')
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill()
+  // 溜めきったら、火花
+  if (p.holdT >= m.holdMax - 1 || k > .95) for (let j = 0; j < 4; j++) { const a = f * .7 + j * Math.PI / 2; ctx.fillStyle = '#fff'; ctx.fillRect(x + Math.round(Math.cos(a) * r * .8), y + Math.round(Math.sin(a) * r * .8), 2, 2) }
+  ctx.restore()
+}
+
+// 飛んでいる斧。回しながら描く。溜めて投げた斧は、赤い尾を引く
+function drawAxeTail(ctx, x, cam) {
+  if (!x.hold) return
+  const k = Math.min(1, x.hold / 30)
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'
+  for (let i = 1; i <= 3; i++) {
+    ctx.fillStyle = 'rgba(255,120,50,' + (.5 * k / i) + ')'
+    ctx.beginPath(); ctx.arc(Math.round(x.x - cam - x.vx * i * 2.5), Math.round(SIM.FLOOR - x.y + x.vy * i * 2.5), 14 - i * 3, 0, Math.PI * 2); ctx.fill()
+  }
+  ctx.restore()
+}
 function drawAxes(ctx, G, cam) {
   const s = SHEETS['olaf/axe-projectile']
   for (const x of G.proj) {
+    drawAxeTail(ctx, x, cam)
     ctx.save(); ctx.translate(Math.round(x.x - cam), Math.round(SIM.FLOOR - x.y))
     ctx.rotate(Math.sign(x.vx || 1) * x.t * .45); if (x.vx < 0) ctx.scale(-1, 1)
     if (s) ctx.drawImage(s.img, 0, 0, s.w, s.h, -s.ax, -s.ay, s.w, s.h)
@@ -320,6 +350,7 @@ function drawGame(ctx, G, opt = {}) {
     drawTrail(ctx, p.idx, cam)
     drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y, face || p.face, alt)
     drawBarrier(ctx, p, cam, G.f)
+    drawAxeGlow(ctx, p, cam, G.f)
   }
   drawAxes(ctx, G, cam)
   drawFx(ctx, cam)

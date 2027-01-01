@@ -79,7 +79,7 @@ function readButtons(p) {
 function startMove(G, p, id, o) {
   const m = p.c.moves[id]
   p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
-  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.parryFromDash = false
+  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.parryFromDash = false; p.leapRise = false
   if (!m.air) p.vx = 0
   if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
   if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
@@ -136,6 +136,11 @@ function control(G, p, o) {
       break
     case 'hit': case 'block':
       p.vx = 0
+      // 跳び込みの上がりで固まっている間は、相手の跳び込みが終わるまで動けない
+      if (p.leapStun) {
+        if (o.st === 'atk' && o.mv.kind === 'leap') break
+        p.leapStun = false; p.stun = Math.min(p.stun, 4)
+      }
       if (--p.stun <= 0) setSt(p, R.down ? 'crouch' : 'idle')
       break
     case 'parried':
@@ -238,6 +243,8 @@ function runMove(G, p, o, R) {
     case 'toss':
       // 手から離れるコマで斧を出す
       if (!m.air) p.vx = 0
+      // K を押し続けている間は、振りかぶったまま溜める（離すか、上限で投げる）
+      if (m.holdMax && t === m.startup - 1 && p.inp.s && p.holdT < m.holdMax) { p.t--; p.holdT++ }
       if (t === m.startup) throwAxe(G, p, m)
       if (!m.air && t >= m.total) endMove(p, R)
       break
@@ -257,7 +264,11 @@ function runMove(G, p, o, R) {
       if (t < m.crouch) { p.vx = 0; p.leapPh = 'crouch' }
       else if (t === m.crouch) { p.vy = m.upV; p.vx = p.face * m.upVx; p.y = .01; p.leapPh = 'rise' }
       else if (p.leapPh === 'rise' && p.vy <= 0) { p.leapPh = 'apex'; p.apexT = t; p.vx = 0; p.vy = 0 }
-      else if (p.leapPh === 'apex' && t >= p.apexT + m.apex) { p.leapPh = 'dive'; p.vx = p.face * m.diveVx; p.vy = m.diveVy }
+      else if (p.leapPh === 'apex' && t >= p.apexT + m.apex) {
+        // 上がりが当たっていたら、固まった相手の方へ降りる
+        if (p.leapRise) p.face = Math.sign(o.x - p.x) || p.face
+        p.leapPh = 'dive'; p.vx = p.face * m.diveVx; p.vy = m.diveVy
+      }
       break
     }
     case 'grab':
@@ -382,7 +393,7 @@ function hurtBoxes(p) {
 function hitBox(p) {
   if (p.st !== 'atk' || p.hitDone) return null
   const m = p.mv
-  if (m.kind === 'leap') return p.leapPh === 'rise' ? worldBox(p, m.riseBox) : p.leapPh === 'dive' ? worldBox(p, m.diveBox) : null
+  if (m.kind === 'leap') return p.leapPh === 'rise' && !p.leapRise ? worldBox(p, m.riseBox) : p.leapPh === 'dive' ? worldBox(p, m.diveBox) : null
   if (m.kind !== 'strike') return null
   const on = m.dive ? p.t >= m.startup : p.t >= m.startup && p.t < m.startup + m.active
   return on ? worldBox(p, m.box) : null
@@ -426,7 +437,7 @@ function dealDamage(G, d, amt) {
 }
 
 function knockDown(G, d, dir, vy = 4) {
-  d.st = 'airhit'; d.t = 0; d.mv = null; d.helpless = false; d.noDown = false
+  d.st = 'airhit'; d.t = 0; d.mv = null; d.helpless = false; d.noDown = false; d.leapStun = false
   d.vy = d.hp === 0 ? 5 : vy; d.vx = dir * 2; d.y = Math.max(d.y, .01)
 }
 
@@ -469,28 +480,36 @@ function counterHit(G, p, o, m) {
 function applyHit(G, { a, d, hb, hurt, m, at, guard }) {
   const blocked = canGuard(d, a, guard)
   const dir = Math.sign(d.x - a.x) || a.face
+  const rise = m.kind === 'leap' && a.leapPh === 'rise'
+  const dmg = rise ? m.riseDmg : m.dmg
   a.hitDone = true
   G.stop = blocked ? SIM.STOP_BLOCK : SIM.STOP_HIT
   const fx = (Math.max(hb[0], hurt[0]) + Math.min(hb[2], hurt[2])) / 2
   const fy = (Math.max(hb[1], hurt[1]) + Math.min(hb[3], hurt[3])) / 2
-  G.ev.push({ k: blocked ? 'block' : 'hit', x: fx, y: fy, p: d.idx, dmg: m.dmg })
+  G.ev.push({ k: blocked ? 'block' : 'hit', x: fx, y: fy, p: d.idx, dmg })
   // スーパーアーマー：物理を1発だけ、のけぞらずに耐える（ダメージは受ける）
   if (!blocked && armored(d)) {
     d.armorUsed = true
-    dealDamage(G, d, m.dmg * 10)
+    dealDamage(G, d, dmg * 10)
     G.ev.push({ k: 'armor', x: fx, y: fy, p: d.idx })
     if (d.hp === 0) knockDown(G, d, dir)
     return
   }
   const wasAir = isAir(d) || d.st === 'prejump'
   const low = blocked ? !!d.inp.d : canAct(d) ? d.st === 'crouch' : d.st === 'hit' ? d.low : d.st === 'atk' ? !!d.mv.crouching : false
-  dealDamage(G, d, blocked ? m.dmg : m.dmg * 10)
+  dealDamage(G, d, blocked ? dmg : dmg * 10)
+  // 跳び込みの上がりが地上の相手に当たった：ダウンさせず固めて、下りにつなげる
+  if (rise && !blocked && !wasAir && d.hp > 0) {
+    a.hitDone = false; a.leapRise = true; a.vx = 0
+    d.st = 'hit'; d.t = 0; d.mv = null; d.vx = 0; d.low = low; d.stun = 30; d.leapStun = true; d.pushT = 0
+    return
+  }
   if (!blocked && (wasAir || d.hp === 0 || m.down)) { knockDown(G, d, dir); return }
   if (d.hp === 0) { knockDown(G, d, dir); return }
   // 空中技は、攻撃した側が着地して動けるまでのフレームを先に数える。コンボにならないように
   const remain = m.air ? airRemain(a, m) : m.total - at
   d.stun = blocked && m.blockStun ? m.blockStun : remain + (blocked ? m.onBlock : m.onHit)
-  d.low = low
+  d.low = low; d.leapStun = false
   d.st = blocked ? 'block' : 'hit'; d.t = 0; d.mv = null; d.vx = 0
   d.pushV = dir * (blocked ? SIM.PUSH_BLOCK : SIM.PUSH_HIT) / SIM.PUSH_T; d.pushT = SIM.PUSH_T
   d.pushFrom = a.idx
@@ -585,9 +604,11 @@ function faceEachOther(G) {
 // ---- 斧（弾）----
 function throwAxe(G, p, m) {
   if (G.proj.some(x => x.o === p.idx && x.kind === m.axe)) return // 同じ種類は画面に1本まで
+  // 溜めた長さで速くなる（山なりは前への速さだけ。高さは同じで、遠くへ飛ぶ）
+  const k = m.holdMax ? 1 + m.holdGain * p.holdT / m.holdMax : 1
   G.proj.push({
-    o: p.idx, kind: m.axe, dmg: m.dmg, t: 0,
-    x: p.x + p.face * m.from[0], y: p.y + m.from[1], vx: p.face * m.pvx, vy: m.pvy, g: m.pg,
+    o: p.idx, kind: m.axe, dmg: m.dmg, t: 0, hold: p.holdT,
+    x: p.x + p.face * m.from[0], y: p.y + m.from[1], vx: p.face * m.pvx * k, vy: m.pvy, g: m.pg,
   })
   G.ev.push({ k: 'toss', p: p.idx })
 }
@@ -636,7 +657,7 @@ function axeHit(G, x, d) {
   if (d.hp === 0) { knockDown(G, d, dir); return }
   if (!blocked && wasAir) { knockDown(G, d, dir, 2); d.noDown = true; return }
   d.stun = blocked ? SIM.AXE_BLOCK : SIM.AXE_HIT
-  d.low = low
+  d.low = low; d.leapStun = false
   d.st = blocked ? 'block' : 'hit'; d.t = 0; d.mv = null; d.vx = 0
   d.pushV = dir * (blocked ? SIM.PUSH_BLOCK : SIM.PUSH_HIT) / SIM.PUSH_T; d.pushT = SIM.PUSH_T
   d.pushFrom = -1

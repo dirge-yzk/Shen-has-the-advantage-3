@@ -205,17 +205,17 @@ const CHARS = {
           { frame: 0, flip: true, at: [158, 176] }, { frame: 1, flip: true, at: [96, 104] },
           { frame: 2, flip: false, at: [190, 176] }, { frame: 2, flip: false, at: [221, 184] }],
       },
-      // N スキル：山なりの斧投げ（弾）
+      // N・下 スキル：山なりの斧投げ（弾）。長押しで溜めると速く遠くへ
       tossArc: {
         kind: 'toss', sheet: 'olaf/toss-arc', cells: [0, 1, 2, 3], dur: [6, 6, 4, 20], hitCell: 2,
-        axe: 'arc', from: [40, 110], pvx: 3.5, pvy: 6, pg: .25, dmg: 8,
+        axe: 'arc', from: [40, 110], pvx: 3.5, pvy: 6, pg: .25, dmg: 8, holdMax: 30, holdGain: .8, glow: [58, 66],
       },
-      // 前 スキル：まっすぐの斧投げ（弾）
+      // 前・後ろ スキル：まっすぐの斧投げ（弾）。長押しで溜めると速くなる
       tossStraight: {
         kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2,
-        axe: 'straight', from: [50, 66], pvx: 5, pvy: 0, pg: 0, dmg: 8, // しゃがんだシェンにも当たる高さ
+        axe: 'straight', from: [50, 66], pvx: 5, pvy: 0, pg: 0, dmg: 8, holdMax: 30, holdGain: .8, glow: [-40, 130], // しゃがんだシェンにも当たる高さ
       },
-      // 空中 N・前 スキル：空中からまっすぐ（少し下向き）
+      // 空中スキル（どの向きでも）：空中からまっすぐ（少し下向き）。溜めはない
       airToss: {
         kind: 'toss', air: true, sheet: 'olaf/air-toss', cells: [0, 1, 2], dur: [4, 4, 999], hitCell: 1,
         axe: 'straight', from: [40, 60], pvx: 5, pvy: -1.2, pg: 0, dmg: 7,
@@ -230,28 +230,22 @@ const CHARS = {
         dmg: 13, guard: 'any', onHit: 0, onBlock: -8, advance: 3, down: true, armorTo: 5,
         box: [30, 20, 130, 125], ext: [24, 30, 90, 120],
       },
-      // 下タメ スキル：真上に跳んで、頂点から急降下。上がりも下りも当たる（当たるのは1回）
+      // 下タメ スキル：真上に跳んで、頂点から急降下。上がりが当たると相手は固まり、下りまでつながる
       leap: {
         kind: 'leap', sheet: 'olaf/leap', cells: [0, 1, 2, 3, 4], dur: [8, 60],
         crouch: 8, upV: 8.5, upVx: 1.5, apex: 4, diveVx: 5, diveVy: -8,
-        dmg: 12, down: true, blockStun: 16, landTime: 18, landCell: 4,
+        dmg: 10, riseDmg: 4, down: true, blockStun: 16, landTime: 18, landCell: 4,
         riseBox: [-30, 40, 55, 160], diveBox: [0, -10, 75, 70],
-      },
-      // 空中 後ろ・下 スキル：斧を振り回して前転（体の周りに当たり）
-      airSpin: {
-        sheet: 'olaf/air-spin', cells: [0, 1, 2, 3, 0], dur: [4, 5, 5, 5, 5], hitCell: 1, activeLen: 20,
-        dmg: 9, guard: 'stand', air: true, onHit: 3, onBlock: -2, down: true,
-        box: [-45, 0, 58, 115],
       },
     },
     pickMove: (G, p, air, R) => air ? 'airAxe' : R.down ? 'lowAxe' : R.back ? 'bigSwing' : R.fwd ? 'doubleAxe' : 'axe',
     pickSkill: (G, p, air, R) => {
       const free = k => !G.proj.some(x => x.o === p.idx && x.kind === k)
-      if (air) return R.back || R.down ? 'airSpin' : free('straight') ? 'airToss' : null
+      if (air) return free('straight') ? 'airToss' : null
       const back = p.face > 0 ? p.chg.l : p.chg.r
       if (R.down && p.chg.d >= SIM.CHARGE) return 'leap'
       if (R.back && back >= SIM.CHARGE) return 'rush'
-      if (R.fwd) return free('straight') ? 'tossStraight' : null
+      if (R.fwd || R.back) return free('straight') ? 'tossStraight' : null
       return free('arc') ? 'tossArc' : null
     },
   },

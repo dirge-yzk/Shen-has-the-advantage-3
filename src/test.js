@@ -592,14 +592,8 @@ function olafTests(check) {
     }
     check('axe does not break a throw', tried > 0 && bad === 0, { tried, bad })
   }
-  {
-    // 空中の前転を早く出しても、宙に浮いたままにならない
-    const G = testGame(1, 'olaf', 'shen'); place(G, 200, 600)
-    runSim(G, 90, f => ({ u: f < 3 ? 1 : 0, l: f === 8 ? 1 : 0, s: f === 8 ? 1 : 0 }), () => ({}))
-    check('air spin lands', G.p[0].y === 0 && canAct(G.p[0]), { y: G.p[0].y, st: G.p[0].st })
-  }
   // 3. タメ：41 フレームでは溜まらない、42 フレームで溜まる
-  for (const [k, back, down] of [[40, 'tossArc', 'tossArc'], [41, 'rush', 'leap']]) {
+  for (const [k, back, down] of [[40, 'tossStraight', 'tossArc'], [41, 'rush', 'leap']]) {
     const G1 = testGame(1, 'olaf', 'shen'); place(G1, 400, 700)
     const a = firstMove(G1, 0, f => ({ l: 1, s: f === k ? 1 : 0 }), () => ({}), k + 4)
     const G2 = testGame(1, 'olaf', 'shen'); place(G2, 300, 700)
@@ -662,28 +656,57 @@ function olafTests(check) {
     })
     check('dash through rush: slam whiffs', G.p[1].x < G.p[0].x && !ev.some(e => e.k === 'hit' && e.p === 1) && kept, { x0: Math.round(G.p[0].x), x1: Math.round(G.p[1].x), kept })
   }
-  // 5. 跳び込み：当たるのは1回
-  for (const [g, want] of [['none', 'hit'], ['stand', 'block']]) {
-    let got = null
-    for (const dist of [90, 120, 150]) {
-      // ガードする側は後ろへ歩いてしまうので、壁を背にする
-      const G = testGame(1, 'olaf', 'shen'); place(G, SIM.STAGE - SIM.WALL - dist, SIM.STAGE - SIM.WALL)
-      const ev = runSim(G, 140, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => GUARD[g])
-      const n = ev.filter(e => (e.k === 'hit' || e.k === 'block') && e.p === 1)
-      if (n.length) { got = { dist, n: n.length, k: n[0].k, st: G.p[1].st }; break }
+  // 5. 跳び込み：上がりが当たれば下りまでつながる（4 + 10）。ガードされたら、そこで終わり
+  {
+    const rows = []
+    for (let dist = 20; dist <= 170; dist += 10) {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 300, 300 + dist)
+      let downAtRise = false, ks = []
+      const ev = runSim(G, 140, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), G => {
+        if (G.p[0].st === 'atk' && G.p[0].mv.kind === 'leap' && G.p[0].leapPh !== 'dive' && (G.p[1].st === 'airhit' || G.p[1].st === 'down')) downAtRise = true
+        return false
+      })
+      ks = ev.filter(e => e.k === 'hit' && e.p === 1)
+      if (ks.length) rows.push({ dist, n: ks.length, hp: G.p[1].hp, downAtRise, st: G.p[1].st })
     }
-    check(`leap vs ${g}`, got && got.n === 1 && got.k === want, got || {})
+    const combos = rows.filter(r => r.n === 2)
+    check('leap rise hit links into dive', combos.length > 0 && rows.every(r => !r.downAtRise && (r.n === 2 ? r.hp === SIM.HP - 140 : r.hp === SIM.HP - 100)) && rows.every(r => r.st === 'down' || r.st === 'airhit'), { rows: rows.map(r => r.dist + ':' + r.n + ':' + r.hp + (r.downAtRise ? 'D' : '')).join(' ') })
+  }
+  {
+    const G = testGame(1, 'olaf', 'shen'); place(G, SIM.STAGE - SIM.WALL - 60, SIM.STAGE - SIM.WALL)
+    const ev = runSim(G, 140, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => GUARD.stand)
+    const n = ev.filter(e => (e.k === 'hit' || e.k === 'block') && e.p === 1)
+    check('leap blocked ends it', n.length === 1 && n[0].k === 'block', { n: n.map(e => e.k) })
+  }
+  {
+    // 上がりで固まった相手は、オラフが着地すればすぐ動ける（固まったまま残らない）
+    const G = testGame(1, 'olaf', 'shen'); place(G, 300, 340)
+    let stunned = 0
+    runSim(G, 160, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), G => { if (G.p[1].leapStun) stunned++; return false })
+    check('leap stun is released', !G.p[1].leapStun && stunned < 60, { stunned, st: G.p[1].st })
+  }
+  // 斧の溜め：長く押すほど速い。30 フレームで 1.8 倍。それ以上は押しても自動で投げる
+  for (const [hold, want] of [[0, 5], [15, 7], [30, 9], [80, 9]]) {
+    const G = testGame(1, 'olaf', 'shen'); place(G, 200, 620)
+    let vx = null, at = -1
+    runSim(G, 140, f => ({ r: f === 1 ? 1 : 0, s: f >= 1 && f <= 1 + 13 + hold ? 1 : 0 }), () => ({}), (G, ev) => {
+      const x = G.proj.find(x => x.kind === 'straight'); if (x && vx === null) { vx = x.vx; at = G.f }
+      return vx !== null
+    })
+    check(`axe hold ${hold}F -> speed ${want}`, vx !== null && Math.abs(vx - want) < .3, { vx, at })
+  }
+  {
+    // 後ろ（溜めなし）でもまっすぐの斧
+    const G = testGame(1, 'olaf', 'shen'); place(G, 300, 600)
+    const id = firstMove(G, 0, f => ({ l: f < 10 ? 1 : 0, s: f === 9 ? 1 : 0 }), () => ({}), 12)
+    check('back skill uncharged -> straight axe', id === 'tossStraight', { id })
   }
   // 6. 空中のスキル
   {
-    let got = null
-    for (let w = 8; w < 30 && !got; w += 2) for (const dist of [120, 150, 180]) {
-      const G = testGame(1, 'olaf', 'shen'); place(G, 300, 300 + dist)
-      let down = false
-      const ev = runSim(G, 120, f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, l: f === w ? 1 : 0, s: f === w ? 1 : 0 }), () => ({}), G => { if (G.p[1].st === 'airhit') down = true; return false })
-      if (ev.some(e => e.k === 'hit' && e.p === 1)) { got = { w, dist, down }; break }
-    }
-    check('air spin hits and knocks down', got && got.down, got || {})
+    // 空中のスキルは、どの向きでも空中からの斧
+    const G = testGame(1, 'olaf', 'shen'); place(G, 200, 500)
+    const id = firstMove(G, 0, f => ({ u: f < 3 ? 1 : 0, d: f === 14 ? 1 : 0, l: f === 14 ? 1 : 0, s: f === 14 ? 1 : 0 }), () => ({}), 20)
+    check('air skill any direction -> air toss', id === 'airToss', { id })
   }
   {
     const G = testGame(1, 'olaf', 'shen'); place(G, 200, 500)
@@ -733,7 +756,11 @@ const OLAF_SCENES = [
   ['突進の叩きつけ', olafScene('olaf', 'shen', 250, 450, f => ({ l: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 80)],
   ['跳び込み（上がり）', olafScene('olaf', 'shen', 300, 420, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 60)],
   ['跳び込み（急降下）', olafScene('olaf', 'shen', 300, 420, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 82)],
-  ['空中の前転', olafScene('olaf', 'shen', 300, 440, f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, l: f === 14 ? 1 : 0, s: f === 14 ? 1 : 0 }), () => ({}), 26)],
+  ['斧を溜める（溜めきり）', olafScene('olaf', 'shen', 200, 460, f => ({ r: f === 1 ? 1 : 0, s: f >= 1 && f < 60 ? 1 : 0 }), () => ({}), 42)],
+  ['溜めた斧', olafScene('olaf', 'shen', 150, 520, f => ({ r: f === 1 ? 1 : 0, s: f >= 1 && f < 60 ? 1 : 0 }), () => ({}), 60)],
+  ['突進の残像', olafScene('olaf', 'shen', 100, 530, f => ({ l: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 72)],
+  ['跳び込みの上がりが当たる', olafScene('olaf', 'shen', 300, 340, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 62)],
+  ['下りがつながる', olafScene('olaf', 'shen', 300, 340, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 90)],
   ['空中からの斧', olafScene('olaf', 'shen', 250, 500, f => ({ u: f < 3 ? 1 : 0, s: f === 14 ? 1 : 0 }), () => ({}), 30)],
   ...[0, 1, 2, 3].map(c => [`オラフの投げ ${c + 1}コマ目`, olafScene('olaf', 'shen', 330, 390, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), 10 + [0, 9, 19, 30][c])]),
   ['シェンがオラフを投げる（2コマ目）', olafScene('shen', 'olaf', 330, 390, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), 19)],

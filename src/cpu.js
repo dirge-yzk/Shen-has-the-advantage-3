@@ -43,6 +43,8 @@ function cpuInput(G, idx, m) {
   m.techTried = false
   // 地上の当身の間は、方向を入れない（左右を押すとダッシュに移ってしまうため）
   if (me.st === 'atk' && me.mv.kind === 'parry' && !me.mv.air) return out
+  // オラフの斧投げ：決めた長さだけ K を押し続けて溜める
+  if (me.st === 'atk' && me.mv.kind === 'toss' && me.mv.holdMax) { if (me.holdT < (m.tossHold || 0)) out.s = 1; return out }
 
   // ダッシュ中の派生
   if (me.st === 'atk' && me.mv.kind === 'dash' && m.dashAct) {
@@ -155,6 +157,7 @@ function cpuInput(G, idx, m) {
     // 離れていれば斧を投げる（その種類の斧が飛んでいなければ）
     const mine = kind => G.proj.some(x => x.o === idx && x.kind === kind)
     if (dist > 200 && cpuRand(m) < k.zone) {
+      m.tossHold = cpuRand(m) < .5 ? 0 : Math.floor(cpuRand(m) * 31)
       if (!mine('straight') && (dist > 240 || cpuRand(m) < .5)) { hold(toward); out.s = 1; return out }
       if (!mine('arc')) { out.s = 1; return out }
     }
