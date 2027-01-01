@@ -1113,14 +1113,14 @@ function threshTests(check) {
     return { G, ev, hp: G.p[1].hp, st: G.p[1].st }
   }
   {
-    const a = chainAt(240, 40, 'none'), b = chainAt(240, 80, 'none'), c = chainAt(60, 80, 'none')
+    const a = chainAt(180, 40, 'none'), b = chainAt(240, 80, 'none'), c = chainAt(60, 80, 'none') // 1 ストックは 173 まで
     const down = r => r.ev.some(e => e.k === 'thud' && e.p === 1)
     check('thresh chain: tip hits far, knocks down; damage 9 / 12', a.hp === SIM.HP - 90 && b.hp === SIM.HP - 120 && down(a) && down(b), { a: a.hp, b: b.hp })
     check('thresh chain: only the tip hurts (too close misses)', c.hp === SIM.HP, { c: c.hp })
   }
   {
     // ガードされた：スレッシュが 6 フレーム不利
-    const G = testGame(1, 'thresh', 'shen'); place(G, 250, 450); G.p[0].gauge = 40
+    const G = testGame(1, 'thresh', 'shen'); place(G, 250, 420); G.p[0].gauge = 40
     let tA = -1, tD = -1, blocked = false
     runSim(G, 120, f => ({ s: f === 1 ? 1 : 0, r: f === 2 ? 1 : 0 }), () => ({ r: 1 }), (G, ev) => {
       if (ev.some(e => e.k === 'block')) blocked = true
@@ -1144,7 +1144,7 @@ function threshTests(check) {
   }
   {
     // 当身で先を取れる。遠くから取っても、シェンはスレッシュのところまで詰めて斬り返す
-    const G = testGame(1, 'thresh', 'shen'); place(G, 250, 500); G.p[0].gauge = 40
+    const G = testGame(1, 'thresh', 'shen'); place(G, 250, 425); G.p[0].gauge = 40
     let near = null
     const ev = runSim(G, 120, f => ({ s: f === 1 ? 1 : 0, r: f === 2 ? 1 : 0 }), f => ({ s: f >= 2 && f < 40 ? 1 : 0 }), (G, ev) => {
       const h = ev.find(e => e.k === 'hit' && e.p === 0); if (h && near === null) near = Math.abs(G.p[0].x - G.p[1].x); return false
@@ -1154,8 +1154,13 @@ function threshTests(check) {
   {
     // 届く距離の境目：鎖は体から 260、フックは 2 ストックで 220・1 ストックで 147 まで（相手の体の幅のぶん、少し遠くまで当たる）
     const reachOf = (dir, g) => { let best = 0; for (let d = 100; d <= 340; d += 5) { const G = testGame(1, 'thresh', 'shen'); place(G, 100, 100 + d); G.p[0].gauge = g; const ev = runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, [dir]: f === 1 ? 1 : 0 }), () => ({})); if (ev.some(e => e.k === 'hit' && e.p === 1)) best = d } return best }
-    const rc = reachOf('r', 40), rh1 = reachOf('l', 40), rh2 = reachOf('l', 80), T = CHARS.thresh.moves, [t1, t2] = T.hookThrow.tipLv
-    check('thresh chain/hook reach from the body = tip (+ foe width)', rc > T.chainThrow.tip && rc <= T.chainThrow.tip + 45 && rh1 > t1 && rh1 <= t1 + 45 && rh2 > t2 && rh2 <= t2 + 45, { rc, rh1, rh2 })
+    // 鎖とフックは、ゲージの段ごとに同じ長さ（1 ストック 173、2 ストック 260）
+    const rc1 = reachOf('r', 40), rc2 = reachOf('r', 80), rh1 = reachOf('l', 40), rh2 = reachOf('l', 80), T = CHARS.thresh.moves, [t1, t2] = T.hookThrow.tipLv
+    const near = (x, tp) => x > tp && x <= tp + 45
+    check('thresh chain/hook reach from the body = tip (+ foe width)', String(T.chainThrow.tipLv) === String(T.hookThrow.tipLv) && near(rc1, t1) && near(rc2, t2) && near(rh1, t1) && near(rh2, t2), { rc1, rc2, rh1, rh2 })
+    // 地上のフックは真横（手の高さ）に飛ぶので、しゃがんだ相手には当たらない。鎖を伸ばすのは当たる
+    const vsCrouch = dir => { const G = testGame(1, 'thresh', 'shen'); place(G, 250, 380); G.p[0].gauge = 40; const ev = runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, [dir]: f === 1 ? 1 : 0 }), () => ({ d: 1 })); return ev.some(e => (e.k === 'hit' || e.k === 'block') && e.p === 1) }
+    check('thresh hook flies level: a crouching foe ducks it, the chain still hits', !vsCrouch('l') && vsCrouch('r'), { hook: vsCrouch('l'), chain: vsCrouch('r') })
   }
   // 5. フック
   const hookAt = (dist, f2, vs = 'shen', gauge = 40) => {
@@ -1208,7 +1213,7 @@ function threshTests(check) {
   }
   {
     // スレッシュ同士：同じフレームに鎖の先が当たったら、両方当たる（1P だけが勝たない）
-    const G = testGame(1, 'thresh', 'thresh'); place(G, 200, 450); G.p[0].gauge = G.p[1].gauge = 40
+    const G = testGame(1, 'thresh', 'thresh'); place(G, 200, 380); G.p[0].gauge = G.p[1].gauge = 40
     runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, r: f === 2 ? 1 : 0 }), f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }))
     check('thresh mirror: same-frame chains both hit', G.p[0].hp === SIM.HP - 90 && G.p[1].hp === SIM.HP - 90, { hp: [G.p[0].hp, G.p[1].hp] })
   }
@@ -1247,6 +1252,13 @@ function threshTests(check) {
     check('thresh air hook: back ~150', back.ids === 'airHook' && back.dx < -150 && back.dx > -200, { ids: back.ids, dx: back.dx })
     const twice = hookJump(300, 700, f => ({ u: f < 3 ? 1 : 0, s: f === 12 || f === 40 ? 1 : 0 }))
     check('thresh air hook once per jump', twice.ids === 'airHook', { ids: twice.ids })
+    // 画面の外へ向かってフック移動しても止まらない（画面の幅で止められたら、そこで終える）
+    for (const [x1, x2] of [[330, 700], [SIM.WALL + 20, 420]]) {
+      const G = testGame(1, 'thresh', 'shen'); place(G, x1, x2)
+      let freeAt = -1
+      runSim(G, 150, f => ({ u: f < 3 ? 1 : 0, l: f === 12 ? 1 : 0, s: f === 12 ? 1 : 0 }), () => ({}), G => { if (G.f > 14 && freeAt < 0 && canAct(G.p[0])) freeAt = G.f; return false })
+      check(`thresh air hook toward the screen edge does not hang (${x1}, ${x2})`, freeAt > 0 && freeAt < 110, { freeAt })
+    }
     // 当たったら：ダメージ 6、スレッシュは動かない。空中の相手は足から着地（ダウンしない）
     const air = hookJump(300, 420, f => ({ u: f < 3 ? 1 : 0, s: f === 16 ? 1 : 0 }), f => ({ u: f < 3 ? 1 : 0 }))
     const airHit = air.ev.some(e => e.src === 'airHook' && e.k === 'hit' && e.p === 1)

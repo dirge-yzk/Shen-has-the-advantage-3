@@ -284,15 +284,17 @@ function cpuInput(G, idx, m) {
     // 離れていれば鎖を回す。ためたゲージが残っていれば、すぐ使うこともある
     const g = me.gauge
     // ゲージが半分以上あれば、前か後ろ＋K ですぐ出すことが多い
-    // フックはゲージの段で届く距離が違う（1 ストックは短い）。届かなければ鎖を伸ばす
-    const hookReach = lv => me.c.moves.hookThrow.tipLv[lv - 1] + 20
-    if (g >= SIM.GAUGE_HALF && cpuRand(m) < (me.c.cpu.instant ?? .6)) {
-      const lv = g >= SIM.GAUGE ? 2 : 1
-      hold(dist > hookReach(lv) || cpuRand(m) < .4 ? toward : -toward); out.s = 1; return out
+    // 鎖とフックは、ゲージの段で届く距離が同じ（1 ストックは短い）。届かなければ満タンまで回す。
+    // フックは真横に飛ぶので、しゃがんでいる相手には鎖を伸ばす
+    const reach = lv => me.c.moves.chainThrow.tipLv[lv - 1] + 20
+    const lvOf = x => (x >= SIM.GAUGE ? 2 : 1)
+    const asHook = () => foe.st !== 'crouch' && cpuRand(m) < .4
+    if (g >= SIM.GAUGE_HALF && dist <= reach(lvOf(g)) && cpuRand(m) < (me.c.cpu.instant ?? .6)) {
+      hold(asHook() ? -toward : toward); out.s = 1; return out
     }
-    m.spinGoal = g >= SIM.GAUGE_HALF && cpuRand(m) < .5 ? g : cpuRand(m) < .6 ? SIM.GAUGE_HALF : SIM.GAUGE
+    m.spinGoal = dist > reach(1) ? SIM.GAUGE : g >= SIM.GAUGE_HALF && cpuRand(m) < .5 ? g : cpuRand(m) < .6 ? SIM.GAUGE_HALF : SIM.GAUGE
     m.spinWalk = cpuRand(m) < .3
-    m.spinAs = dist > hookReach(m.spinGoal >= SIM.GAUGE ? 2 : 1) || cpuRand(m) < .5 ? 'chain' : cpuRand(m) < .8 ? 'hook' : null
+    m.spinAs = cpuRand(m) < .9 ? (asHook() ? 'hook' : 'chain') : null
     out.s = 1
     return out
   }

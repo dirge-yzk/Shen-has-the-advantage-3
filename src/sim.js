@@ -110,6 +110,9 @@ function startSkill(G, p, R, air) {
     p.vx = p.vy = 0
     p.chain = { ph: 'out', len: 0, tx: p.x + p.face * (m.reach + m.from[0]), ty: Math.min(m.ceil, p.y + m.from[1] + m.rise) }
     p.chain.tx = Math.max(SIM.WALL, Math.min(SIM.STAGE - SIM.WALL, p.chain.tx))
+    // 2 人は画面の幅より離れられないので、先は相手から画面の幅までに収める
+    const o = G.p[1 - p.idx], gap = SIM.VIEW - 2 * SIM.WALL
+    p.chain.tx = Math.max(o.x - gap, Math.min(o.x + gap, p.chain.tx))
   }
 }
 
@@ -368,7 +371,10 @@ function runMove(G, p, o, R) {
       }
       else if (c.ph === 'pull') {
         const dx = c.tx - hx, dy = c.ty - hy, d = Math.hypot(dx, dy)
-        if (d <= m.pull) { p.x += dx; p.y += dy; c.ph = 'done'; c.len = 0; c.doneT = t }
+        // 進めなくなったら（壁や画面の幅で止められたら）、そこで終える
+        c.stall = c.prevD !== undefined && d > c.prevD - 1 ? (c.stall || 0) + 1 : 0
+        c.prevD = d
+        if (d <= m.pull || c.stall >= 2) { if (d <= m.pull) { p.x += dx; p.y += dy } c.ph = 'done'; c.len = 0; c.doneT = t }
         else { p.vx = dx / d * m.pull; p.vy = dy / d * m.pull; c.len = d - m.pull }
       } else if (c.ph === 'done' && t >= c.doneT + m.after) {
         p.st = 'air'; p.t = 0; p.mv = null; p.chain = null; p.vx = p.face * .8; p.baseVx = p.vx; p.vy = 0
