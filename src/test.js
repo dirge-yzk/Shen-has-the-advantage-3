@@ -698,6 +698,13 @@ function olafTests(check) {
     })
     check(`axe hold ${hold}F -> speed ${want}`, vx !== null && Math.abs(vx - want) < .3, { vx, at })
   }
+  // ダメージも溜めで増える：溜めなし 7、30 フレームで 10（それ以上は同じ）。ガードの削りは 1/10
+  for (const [hold, want] of [[0, 70], [15, 85], [30, 100], [80, 100]]) for (const g of [0, 1]) {
+    const G = testGame(1, 'olaf', 'shen'); place(G, 300, 560)
+    runSim(G, 200, f => ({ s: f >= 1 && f <= 13 + hold ? 1 : 0 }), () => ({ r: g }), G => G.p[1].hp < SIM.HP) // 14 フレーム目から溜める
+    const lost = SIM.HP - G.p[1].hp, exp = g ? Math.round(want / 10) : want
+    check(`axe hold ${hold}F -> damage ${want / 10}${g ? ' (blocked chip)' : ''}`, lost === exp, { lost, exp })
+  }
   {
     // 後ろ（溜めなし）は山なりの斧
     const G = testGame(1, 'olaf', 'shen'); place(G, 300, 600)

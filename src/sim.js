@@ -629,8 +629,10 @@ function throwAxe(G, p, m) {
   // 溜めた長さで速くなる（山なりは前への速さだけ。高さは同じで、遠くへ飛ぶ）
   const hold = m.holdMax ? Math.min(p.holdT, m.holdMax) : 0 // 速さは holdMax で頭打ち
   const k = m.holdMax ? 1 + m.holdGain * hold / m.holdMax : 1
+  // ダメージも溜めた長さで増える（1/10 単位で持つ。holdMax で dmg + holdDmg）
+  const dmg10 = Math.round((m.dmg + (m.holdDmg || 0) * (m.holdMax ? hold / m.holdMax : 0)) * 10)
   G.proj.push({
-    o: p.idx, kind: m.axe, dmg: m.dmg, t: 0, hold,
+    o: p.idx, kind: m.axe, dmg: dmg10 / 10, dmg10, t: 0, hold,
     x: p.x + p.face * m.from[0], y: p.y + m.from[1], vx: p.face * m.pvx * k, vy: m.pvy, g: m.pg,
   })
   G.ev.push({ k: 'toss', p: p.idx })
@@ -676,7 +678,7 @@ function axeHit(G, x, d) {
   G.ev.push({ k: blocked ? 'block' : 'hit', x: x.x, y: x.y, p: d.idx, dmg: x.dmg, src: 'axe' })
   const wasAir = isAir(d) || d.st === 'prejump'
   const low = blocked ? !!d.inp.d : canAct(d) ? d.st === 'crouch' : d.st === 'hit' ? d.low : d.st === 'atk' ? !!d.mv.crouching : false
-  dealDamage(G, d, blocked ? x.dmg : x.dmg * 10)
+  dealDamage(G, d, blocked ? Math.round(x.dmg10 / 10) : x.dmg10) // 削りは 1/10
   if (d.hp === 0) { knockDown(G, d, dir); return }
   if (!blocked && wasAir) { knockDown(G, d, dir, 2); d.noDown = true; return }
   d.stun = blocked ? SIM.AXE_BLOCK : SIM.AXE_HIT

@@ -210,14 +210,13 @@ const CHARS = {
       // 溜めなしは押した時の向き、溜めたら離した時の向きで投げ分ける（N・前＝まっすぐ、後ろ・下＝山なり）
       tossStraight: {
         kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2, pair: 'tossArc',
-        axe: 'straight', from: [50, 66], pvx: 5, pvy: 0, pg: 0, dmg: 8, // しゃがんだシェンにも当たる高さ
+        axe: 'straight', from: [50, 66], pvx: 5, pvy: 0, pg: 0, dmg: 7, holdDmg: 3, // しゃがんだシェンにも当たる高さ。溜めきりで 10
         holdMax: 30, holdGain: .8, holdLimit: 120, holdWalk: [1, .8], holdWalkSheet: 'olaf/hold-walk', glow: [-40, 130],
       },
       tossArc: {
         kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2, pair: 'tossStraight',
-        throwSheet: 'olaf/toss-arc', throwCells: [2, 3], // 投げる動き（新しい絵 olaf/toss-lob があればそれを使う）
-        lobSheet: 'olaf/toss-lob', lobCells: [0, 1],
-        axe: 'arc', from: [40, 110], pvx: 3.5, pvy: 6, pg: .25, dmg: 8,
+        lobSheet: 'olaf/toss-lob', lobCells: [0, 1], // 投げる動きだけ別の絵（上へ放り上げる）
+        axe: 'arc', from: [55, 140], pvx: 3.5, pvy: 6, pg: .25, dmg: 7, holdDmg: 3,
         holdMax: 30, holdGain: .8, holdLimit: 120, holdWalk: [1, .8], holdWalkSheet: 'olaf/hold-walk', glow: [-40, 130],
       },
       // 空中スキル（どの向きでも）：空中からまっすぐ（少し下向き）。溜めはない

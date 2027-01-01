@@ -62,7 +62,7 @@ function cellOfMove(m, t) {
 }
 
 // オラフの地上の斧投げ。振りかぶりは共通。溜めて歩く間は、歩きの絵（olaf/hold-walk）があればそれを、なければ振りかぶりのまま上下に揺らす。
-// 投げる動きは、山なりは olaf/toss-lob（なければ olaf/toss-arc の投げるコマ）
+// 投げる動きは、山なりは olaf/toss-lob
 function tossPose(p, m, t) {
   if (t < m.startup) {
     const walking = p.holdT > 0 && p.vx !== 0
@@ -74,7 +74,6 @@ function tossPose(p, m, t) {
   }
   const i = t < m.startup + m.dur[m.hitCell] ? 0 : 1
   if (m.lobSheet && SHEETS[m.lobSheet]) return [m.lobSheet, m.lobCells[i]]
-  if (m.throwSheet) return [m.throwSheet, m.throwCells[i]]
   return [m.sheet, cellOfMove(m, t)]
 }
 
