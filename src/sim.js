@@ -243,9 +243,27 @@ function runMove(G, p, o, R) {
     case 'toss':
       // 手から離れるコマで斧を出す
       if (!m.air) p.vx = 0
-      // K を押し続けている間は、振りかぶったまま溜める（離すか、上限で投げる）
-      if (m.holdMax && t === m.startup - 1 && p.inp.s && p.holdT < m.holdMax) { p.t--; p.holdT++ }
-      if (t === m.startup) throwAxe(G, p, m)
+      if (m.holdMax && t === m.startup - 1) {
+        // 山なりとまっすぐは振りかぶりが同じなので、途中で技を入れ替えても動きは続く
+        const aim = arc => (m.axe === 'arc') === !!arc ? m : p.c.moves[m.pair]
+        if (p.inp.s && p.holdT < m.holdLimit) {
+          // K を押し続けている間は、振りかぶったまま溜める。相手の方を向き、前後に歩ける（下で止まる）
+          p.t--; p.holdT++
+          if (o.x !== p.x) p.face = o.x > p.x ? 1 : -1
+          const Q = rel(p), d = Q.down ? 0 : Q.fwd ? 1 : Q.back ? -1 : 0
+          p.vx = d * p.face * (d > 0 ? m.holdWalk[0] : m.holdWalk[1]); p.walkDir = d
+          p.mv = aim(Q.back || Q.down)
+        } else if (p.holdT > 0) {
+          // 離した（または上限）：向きを入れていればその向き、入れていなければ直前の向きで投げる
+          if (R.back || R.down) p.mv = aim(true); else if (R.fwd) p.mv = aim(false)
+        }
+      }
+      if (t === m.startup) {
+        // 選んだ種類の斧が飛んでいたら、もう一方を投げる
+        const cur = p.mv
+        if (cur.pair && G.proj.some(x => x.o === p.idx && x.kind === cur.axe)) p.mv = p.c.moves[cur.pair]
+        throwAxe(G, p, p.mv)
+      }
       if (!m.air && t >= m.total) endMove(p, R)
       break
     case 'rush': {
@@ -605,9 +623,10 @@ function faceEachOther(G) {
 function throwAxe(G, p, m) {
   if (G.proj.some(x => x.o === p.idx && x.kind === m.axe)) return // 同じ種類は画面に1本まで
   // 溜めた長さで速くなる（山なりは前への速さだけ。高さは同じで、遠くへ飛ぶ）
-  const k = m.holdMax ? 1 + m.holdGain * p.holdT / m.holdMax : 1
+  const hold = m.holdMax ? Math.min(p.holdT, m.holdMax) : 0 // 速さは holdMax で頭打ち
+  const k = m.holdMax ? 1 + m.holdGain * hold / m.holdMax : 1
   G.proj.push({
-    o: p.idx, kind: m.axe, dmg: m.dmg, t: 0, hold: p.holdT,
+    o: p.idx, kind: m.axe, dmg: m.dmg, t: 0, hold,
     x: p.x + p.face * m.from[0], y: p.y + m.from[1], vx: p.face * m.pvx * k, vy: m.pvy, g: m.pg,
   })
   G.ev.push({ k: 'toss', p: p.idx })

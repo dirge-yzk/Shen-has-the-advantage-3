@@ -173,7 +173,8 @@ function shot(kind) {
   if (kind === 'scenes') {
     // set=olaf2 はオラフの場面の後ろ半分（1枚に入らないため）
     const set = Q.get('set') || location.hash.slice(1) // #olaf2 でも選べる
-    const LIST = set === 'olaf' ? OLAF_SCENES : set === 'olaf2' ? OLAF_SCENES.slice(10) : SCENES
+    const from = /^olaf@(\d+)$/.exec(set) // #olaf@16 なら 16 番目から
+    const LIST = set === 'olaf' ? OLAF_SCENES : set === 'olaf2' ? OLAF_SCENES.slice(10) : from ? OLAF_SCENES.slice(+from[1]) : SCENES
     const cols = 2, rows = Math.ceil(LIST.length / cols)
     cv.width = SIM.VIEW * cols; cv.height = 290 * rows; noFit = true
     cv.style.cssText = 'width:' + cv.width * 2 + 'px;height:' + cv.height * 2 + 'px'

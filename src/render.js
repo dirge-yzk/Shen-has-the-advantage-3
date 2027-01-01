@@ -61,6 +61,23 @@ function cellOfMove(m, t) {
   return m.cells[m.cells.length - 1]
 }
 
+// オラフの地上の斧投げ。振りかぶりは共通。溜めて歩く間は、歩きの絵（olaf/hold-walk）があればそれを、なければ振りかぶりのまま上下に揺らす。
+// 投げる動きは、山なりは olaf/toss-lob（なければ olaf/toss-arc の投げるコマ）
+function tossPose(p, m, t) {
+  if (t < m.startup) {
+    const walking = p.holdT > 0 && p.vx !== 0
+    if (walking && m.holdWalkSheet && SHEETS[m.holdWalkSheet]) {
+      const i = Math.floor(p.holdT / 8) % 6
+      return [m.holdWalkSheet, p.walkDir > 0 ? i : 5 - i]
+    }
+    return [m.sheet, cellOfMove(m, t), 0, walking ? Math.round(Math.abs(Math.sin(p.holdT * .2)) * 3) : 0]
+  }
+  const i = t < m.startup + m.dur[m.hitCell] ? 0 : 1
+  if (m.lobSheet && SHEETS[m.lobSheet]) return [m.lobSheet, m.lobCells[i]]
+  if (m.throwSheet) return [m.throwSheet, m.throwCells[i]]
+  return [m.sheet, cellOfMove(m, t)]
+}
+
 // 状態から、使う絵とコマを選ぶ
 function pose(p) {
   const A = p.c.anim, t = p.t
@@ -81,6 +98,7 @@ function pose(p) {
       const m = p.mv
       if (m.kind === 'rush') return [m.sheet, p.t < m.moveFrom ? 0 : p.t < m.moveTo ? Math.floor(p.t / 4) % 4 : 0]
       if (m.kind === 'leap') return [m.sheet, { crouch: 0, rise: 1, apex: 2, dive: 3 }[p.leapPh] ?? 0]
+      if (m.kind === 'toss' && m.holdMax) return tossPose(p, m, t)
       if (m.kind === 'dash' && p.dashDir < 0 && m.backSheet && SHEETS[m.backSheet]) return [m.backSheet, cellOfMove({ ...m, cells: m.backCells }, t)]
       return [m.sheet, cellOfMove(m, t)]
     }
@@ -292,7 +310,7 @@ function drawBarrier(ctx, p, cam, f) {
 // 斧を溜めている間は、手の斧が光る（溜めるほど大きく）
 function drawAxeGlow(ctx, p, cam, f) {
   if (p.st !== 'atk' || p.mv.kind !== 'toss' || !p.mv.glow || !p.holdT || p.t >= p.mv.startup) return
-  const m = p.mv, k = p.holdT / m.holdMax
+  const m = p.mv, k = Math.min(1, p.holdT / m.holdMax)
   const x = Math.round(p.x - cam + p.face * m.glow[0]), y = Math.round(SIM.FLOOR - p.y - m.glow[1])
   const r = 8 + k * 14 + (f % 4 < 2 ? 1 : 0)
   ctx.save(); ctx.globalCompositeOperation = 'lighter'
@@ -345,10 +363,10 @@ function drawGame(ctx, G, opt = {}) {
   // 攻撃している側を手前に
   const order = [...G.p].sort((a, b) => (a.st === 'atk') - (b.st === 'atk'))
   for (const p of order) {
-    const [key, cell, face] = pose(p)
+    const [key, cell, face, dy] = pose(p)
     const alt = p.idx === 1 && G.p[0].ch === G.p[1].ch
     drawTrail(ctx, p.idx, cam)
-    drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y, face || p.face, alt)
+    drawCell(ctx, key, cell, p.x - cam, SIM.FLOOR - p.y - (dy || 0), face || p.face, alt)
     drawBarrier(ctx, p, cam, G.f)
     drawAxeGlow(ctx, p, cam, G.f)
   }

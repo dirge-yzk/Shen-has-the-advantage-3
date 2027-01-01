@@ -205,15 +205,20 @@ const CHARS = {
           { frame: 0, flip: true, at: [158, 176] }, { frame: 1, flip: true, at: [96, 104] },
           { frame: 2, flip: false, at: [190, 176] }, { frame: 2, flip: false, at: [221, 184] }],
       },
-      // N・下 スキル：山なりの斧投げ（弾）。長押しで溜めると速く遠くへ
-      tossArc: {
-        kind: 'toss', sheet: 'olaf/toss-arc', cells: [0, 1, 2, 3], dur: [6, 6, 4, 20], hitCell: 2,
-        axe: 'arc', from: [40, 110], pvx: 3.5, pvy: 6, pg: .25, dmg: 8, holdMax: 30, holdGain: .8, glow: [58, 66],
-      },
-      // 前・後ろ スキル：まっすぐの斧投げ（弾）。長押しで溜めると速くなる
+      // 地上の斧投げ（弾）。振りかぶりは2つとも同じで、投げる動きだけが違う。
+      // 長押しで溜めると速くなり（30 フレームで最大）、溜めたまま歩ける（最大 holdLimit）。
+      // 溜めなしは押した時の向き、溜めたら離した時の向きで投げ分ける（N・前＝まっすぐ、後ろ・下＝山なり）
       tossStraight: {
-        kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2,
-        axe: 'straight', from: [50, 66], pvx: 5, pvy: 0, pg: 0, dmg: 8, holdMax: 30, holdGain: .8, glow: [-40, 130], // しゃがんだシェンにも当たる高さ
+        kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2, pair: 'tossArc',
+        axe: 'straight', from: [50, 66], pvx: 5, pvy: 0, pg: 0, dmg: 8, // しゃがんだシェンにも当たる高さ
+        holdMax: 30, holdGain: .8, holdLimit: 120, holdWalk: [1, .8], holdWalkSheet: 'olaf/hold-walk', glow: [-40, 130],
+      },
+      tossArc: {
+        kind: 'toss', sheet: 'olaf/toss-straight', cells: [0, 1, 2, 3], dur: [7, 7, 4, 20], hitCell: 2, pair: 'tossStraight',
+        throwSheet: 'olaf/toss-arc', throwCells: [2, 3], // 投げる動き（新しい絵 olaf/toss-lob があればそれを使う）
+        lobSheet: 'olaf/toss-lob', lobCells: [0, 1],
+        axe: 'arc', from: [40, 110], pvx: 3.5, pvy: 6, pg: .25, dmg: 8,
+        holdMax: 30, holdGain: .8, holdLimit: 120, holdWalk: [1, .8], holdWalkSheet: 'olaf/hold-walk', glow: [-40, 130],
       },
       // 空中スキル（どの向きでも）：空中からまっすぐ（少し下向き）。溜めはない
       airToss: {
@@ -245,8 +250,8 @@ const CHARS = {
       const back = p.face > 0 ? p.chg.l : p.chg.r
       if (R.down && p.chg.d >= SIM.CHARGE) return 'leap'
       if (R.back && back >= SIM.CHARGE) return 'rush'
-      if (R.fwd || R.back) return free('straight') ? 'tossStraight' : null
-      return free('arc') ? 'tossArc' : null
+      if (!free('straight') && !free('arc')) return null // 両方飛んでいる間は何も出ない
+      return R.back || R.down ? 'tossArc' : 'tossStraight' // 飛んでいる種類なら、投げる時にもう一方へ替える
     },
   },
 }

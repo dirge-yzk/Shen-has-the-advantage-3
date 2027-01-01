@@ -43,8 +43,13 @@ function cpuInput(G, idx, m) {
   m.techTried = false
   // 地上の当身の間は、方向を入れない（左右を押すとダッシュに移ってしまうため）
   if (me.st === 'atk' && me.mv.kind === 'parry' && !me.mv.air) return out
-  // オラフの斧投げ：決めた長さだけ K を押し続けて溜める
-  if (me.st === 'atk' && me.mv.kind === 'toss' && me.mv.holdMax) { if (me.holdT < (m.tossHold || 0)) out.s = 1; return out }
+  // オラフの斧投げ：決めた長さだけ K を押し続けて溜める（まっすぐは、ときどき溜めたまま前へ歩く）。
+  // 山なりは、離す時まで下を押して投げ分ける
+  if (me.st === 'atk' && me.mv.kind === 'toss' && me.mv.holdMax) {
+    if (me.holdT < (m.tossHold || 0)) { out.s = 1; if (!m.tossArc && m.tossWalk) hold(toward) }
+    if (m.tossArc) out.d = 1
+    return out
+  }
 
   // ダッシュ中の派生
   if (me.st === 'atk' && me.mv.kind === 'dash' && m.dashAct) {
@@ -158,8 +163,10 @@ function cpuInput(G, idx, m) {
     const mine = kind => G.proj.some(x => x.o === idx && x.kind === kind)
     if (dist > 200 && cpuRand(m) < k.zone) {
       m.tossHold = cpuRand(m) < .5 ? 0 : Math.floor(cpuRand(m) * 31)
-      if (!mine('straight') && (dist > 240 || cpuRand(m) < .5)) { hold(toward); out.s = 1; return out }
-      if (!mine('arc')) { out.s = 1; return out }
+      m.tossWalk = cpuRand(m) < .4
+      if (m.tossWalk && m.tossHold) m.tossHold += 20 // 歩くときは長めに持つ
+      if (!mine('straight') && (dist > 240 || cpuRand(m) < .5)) { m.tossArc = false; hold(toward); out.s = 1; return out }
+      if (!mine('arc')) { m.tossArc = true; out.d = 1; out.s = 1; return out }
     }
     // 後ろか下を溜めてから、突進か跳び込み
     if (dist > 110 && dist < 300 && cpuRand(m) < k.charge) {

@@ -505,7 +505,7 @@ function olafTests(check) {
   // 2. 斧
   {
     const G = testGame(1, 'olaf', 'shen'); place(G, 250, 460)
-    const ev = runSim(G, 120, f => ({ s: f === 1 ? 1 : 0 }), () => ({}))
+    const ev = runSim(G, 120, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}))
     const h = ev.find(e => e.k === 'hit' && e.p === 1)
     check('arc axe hits, no knockdown', h && h.src === 'axe' && G.p[1].hp === SIM.HP - O.tossArc.dmg * 10 && !ev.some(e => e.k === 'thud'), { hp: G.p[1].hp, src: h && h.src })
   }
@@ -553,13 +553,16 @@ function olafTests(check) {
     check('axes cancel each other', ev.some(e => e.k === 'clash') && !ev.some(e => e.k === 'hit' || e.k === 'block'), {})
   }
   {
-    // 種類ごとに1本まで。まっすぐが飛んでいても、山なりは出せる
+    // 種類ごとに1本まで。まっすぐが飛んでいる間に前スキルを押すと、山なりを投げる。両方飛んでいれば何も出ない
     const G = testGame(1, 'olaf', 'shen'); place(G, 100, 520)
-    let maxS = 0, maxAll = 0
+    let maxS = 0, maxAll = 0, n = 0
+    const kinds = []
     const ev = runSim(G, 90, f => ({ r: f === 1 || f === 45 ? 1 : 0, s: f === 1 || f === 45 || f === 60 ? 1 : 0 }), () => ({}), G => {
-      maxS = Math.max(maxS, G.proj.filter(x => x.kind === 'straight').length); maxAll = Math.max(maxAll, G.proj.length); return false
+      maxS = Math.max(maxS, G.proj.filter(x => x.kind === 'straight').length); maxAll = Math.max(maxAll, G.proj.length)
+      if (G.proj.length > n) kinds.push(G.proj[G.proj.length - 1].kind); n = G.proj.length
+      return false
     })
-    check('one axe of each kind', maxS === 1 && maxAll === 2 && ev.filter(e => e.k === 'toss').length === 2, { maxS, maxAll, tosses: ev.filter(e => e.k === 'toss').length })
+    check('one axe of each kind, busy kind falls back', maxS === 1 && maxAll === 2 && ev.filter(e => e.k === 'toss').length === 2 && kinds.join() === 'straight,arc', { maxS, maxAll, kinds, tosses: ev.filter(e => e.k === 'toss').length })
   }
   {
     // しゃがんだシェンにも、まっすぐの斧が当たる
@@ -583,7 +586,7 @@ function olafTests(check) {
     for (let gf = 26; gf <= 60; gf += 2) {
       const G = testGame(1, 'olaf', 'shen'); place(G, 250, 330)
       let thrown = false
-      runSim(G, 160, f => ({ s: f === 1 ? 1 : 0, r: f > 20 && f < gf ? 1 : 0, a: f === gf ? 1 : 0, ...(f === gf ? { s: 1 } : {}) }), () => ({}), G => {
+      runSim(G, 160, f => ({ s: f === 1 ? 1 : 0, d: f === 1 ? 1 : 0, r: f > 20 && f < gf ? 1 : 0, a: f === gf ? 1 : 0, ...(f === gf ? { s: 1 } : {}) }), () => ({}), G => {
         if (G.p[1].st === 'thrown') thrown = true
         if (thrown && G.p[1].st === 'hit') bad++
         return false
@@ -593,7 +596,7 @@ function olafTests(check) {
     check('axe does not break a throw', tried > 0 && bad === 0, { tried, bad })
   }
   // 3. タメ：41 フレームでは溜まらない、42 フレームで溜まる
-  for (const [k, back, down] of [[40, 'tossStraight', 'tossArc'], [41, 'rush', 'leap']]) {
+  for (const [k, back, down] of [[40, 'tossArc', 'tossArc'], [41, 'rush', 'leap']]) {
     const G1 = testGame(1, 'olaf', 'shen'); place(G1, 400, 700)
     const a = firstMove(G1, 0, f => ({ l: 1, s: f === k ? 1 : 0 }), () => ({}), k + 4)
     const G2 = testGame(1, 'olaf', 'shen'); place(G2, 300, 700)
@@ -685,7 +688,7 @@ function olafTests(check) {
     runSim(G, 160, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), G => { if (G.p[1].leapStun) stunned++; return false })
     check('leap stun is released', !G.p[1].leapStun && stunned < 60, { stunned, st: G.p[1].st })
   }
-  // 斧の溜め：長く押すほど速い。30 フレームで 1.8 倍。それ以上は押しても自動で投げる
+  // 斧の溜め：長く押すほど速い。30 フレームで 1.8 倍。それ以上溜めても速さは同じ
   for (const [hold, want] of [[0, 5], [15, 7], [30, 9], [80, 9]]) {
     const G = testGame(1, 'olaf', 'shen'); place(G, 200, 620)
     let vx = null, at = -1
@@ -696,10 +699,54 @@ function olafTests(check) {
     check(`axe hold ${hold}F -> speed ${want}`, vx !== null && Math.abs(vx - want) < .3, { vx, at })
   }
   {
-    // 後ろ（溜めなし）でもまっすぐの斧
+    // 後ろ（溜めなし）は山なりの斧
     const G = testGame(1, 'olaf', 'shen'); place(G, 300, 600)
     const id = firstMove(G, 0, f => ({ l: f < 10 ? 1 : 0, s: f === 9 ? 1 : 0 }), () => ({}), 12)
-    check('back skill uncharged -> straight axe', id === 'tossStraight', { id })
+    check('back skill uncharged -> arc axe', id === 'tossArc', { id })
+  }
+  {
+    // 投げ分け。溜めなしは押した時の向き、溜めたら離した時の向き（離した時に向きがなければ直前の向き）
+    const kindOf = (inp, n = 260) => {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 300, 620)
+      let kind = null, x0 = null, xMax = 0, xMin = 0, at = -1
+      runSim(G, n, inp, () => ({}), G => {
+        if (x0 === null) x0 = xMax = xMin = G.p[0].x
+        xMax = Math.max(xMax, G.p[0].x); xMin = Math.min(xMin, G.p[0].x)
+        if (!kind && G.proj.length) { kind = G.proj[0].kind; at = G.f }
+        return !!kind
+      })
+      return { kind, fwd: xMax - x0, back: x0 - xMin, at }
+    }
+    const H = 40 // 溜める長さ
+    const cases = [
+      ['tap N -> straight', f => ({ s: f === 1 ? 1 : 0 }), 'straight'],
+      ['tap fwd -> straight', f => ({ r: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), 'straight'],
+      ['tap down -> arc', f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), 'arc'],
+      ['tap back -> arc', f => ({ l: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), 'arc'],
+      ['hold from down, release N -> straight', f => ({ d: f <= 20 ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'straight'],
+      ['hold, release with down -> arc', f => ({ d: f === 15 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
+      ['hold down, release both together -> arc', f => ({ d: f >= 20 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
+      ['hold walking back, release -> arc', f => ({ l: f >= 20 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'arc'],
+      ['hold walking fwd, release -> straight', f => ({ r: f >= 20 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }), 'straight'],
+    ]
+    for (const [name, inp, want] of cases) { const r = kindOf(inp); check('olaf axe ' + name, r.kind === want, r) }
+    // 溜めたまま歩ける（前へ 1.0、後ろへ 0.8）。下では止まる
+    const wf = kindOf(f => ({ r: f >= 14 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }))
+    const wb = kindOf(f => ({ l: f >= 14 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }))
+    const wd = kindOf(f => ({ d: f >= 14 && f <= 14 + H ? 1 : 0, r: f >= 14 && f <= 14 + H ? 1 : 0, s: f <= 14 + H ? 1 : 0 }))
+    check('olaf walks while holding axe', wf.fwd >= 30 && wf.fwd <= 45 && wb.back >= 24 && wb.back <= 36 && wd.fwd === 0 && wd.back === 0, { fwd: wf.fwd, back: wb.back, down: [wd.fwd, wd.back] })
+    // 最大 120 フレーム持てる。過ぎたら自動で投げる
+    const lim = kindOf(f => ({ s: 1 }), 300)
+    check('axe hold limit 120F then auto throw', lim.kind === 'straight' && lim.at >= 130 && lim.at <= 140, lim)
+  }
+  {
+    // 溜めたまま後ろへ歩くと後ろも溜まるので、投げたあとすぐ突進が出る
+    const G = testGame(1, 'olaf', 'shen'); place(G, 250, 700)
+    const ids = []
+    runSim(G, 160, f => ({ l: f <= 110 ? 1 : 0, s: f <= 64 || f === 100 ? 1 : 0 }), () => ({}), G => {
+      const p = G.p[0]; if (p.st === 'atk' && ids[ids.length - 1] !== p.mv.id) ids.push(p.mv.id); return false
+    })
+    check('hold axe walking back, then rush', ids.includes('rush') && ids.indexOf('rush') > ids.indexOf('tossArc'), { ids })
   }
   // 6. 空中のスキル
   {
@@ -749,7 +796,7 @@ const OLAF_SCENES = [
   ['後ろ 攻撃（対空）', olafScene('olaf', 'shen', 300, 380, f => ({ l: f < 3 ? 1 : 0, a: f === 1 ? 1 : 0 }), () => ({}), 14)],
   ['下 攻撃', olafScene('olaf', 'shen', 300, 380, f => ({ d: 1, a: f === 1 ? 1 : 0 }), () => ({}), 11)],
   ['空中攻撃', olafScene('olaf', 'shen', 300, 420, f => ({ u: f < 3 ? 1 : 0, r: f < 8 ? 1 : 0, a: f === 16 ? 1 : 0 }), () => ({}), 30)],
-  ['山なりの斧', olafScene('olaf', 'shen', 200, 460, f => ({ s: f === 1 ? 1 : 0 }), () => ({}), 40)],
+  ['山なりの斧', olafScene('olaf', 'shen', 200, 460, f => ({ d: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 40)],
   ['まっすぐの斧', olafScene('olaf', 'shen', 200, 460, f => ({ r: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), () => ({}), 30)],
   ['斧どうしがぶつかる', olafScene('olaf', 'olaf', 250, 470, f => ({ r: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), f => ({ l: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), 37)],
   ['突進', olafScene('olaf', 'shen', 250, 470, f => ({ l: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 62)],
@@ -758,6 +805,9 @@ const OLAF_SCENES = [
   ['跳び込み（急降下）', olafScene('olaf', 'shen', 300, 420, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 82)],
   ['斧を溜める（溜めきり）', olafScene('olaf', 'shen', 200, 460, f => ({ r: f === 1 ? 1 : 0, s: f >= 1 && f < 60 ? 1 : 0 }), () => ({}), 42)],
   ['溜めた斧', olafScene('olaf', 'shen', 150, 520, f => ({ r: f === 1 ? 1 : 0, s: f >= 1 && f < 60 ? 1 : 0 }), () => ({}), 60)],
+  ['溜めたまま歩く', olafScene('olaf', 'shen', 150, 520, f => ({ r: f >= 14 ? 1 : 0, s: f >= 1 && f < 90 ? 1 : 0 }), () => ({}), 50)],
+  ['溜めて山なりを投げる', olafScene('olaf', 'shen', 150, 520, f => ({ d: f >= 30 && f <= 50 ? 1 : 0, s: f >= 1 && f <= 50 ? 1 : 0 }), () => ({}), 54)],
+  ['溜めてまっすぐを投げる', olafScene('olaf', 'shen', 150, 520, f => ({ s: f >= 1 && f <= 50 ? 1 : 0 }), () => ({}), 54)],
   ['突進の残像', olafScene('olaf', 'shen', 100, 530, f => ({ l: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 72)],
   ['跳び込みの上がりが当たる', olafScene('olaf', 'shen', 300, 340, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 62)],
   ['下りがつながる', olafScene('olaf', 'shen', 300, 340, f => ({ d: f < 44 ? 1 : 0, s: f === 43 ? 1 : 0 }), () => ({}), 90)],
