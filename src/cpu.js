@@ -125,7 +125,8 @@ function cpuInput(G, idx, m) {
     hold(toward); out.s = 1
     const r = cpuRand(m)
     const act = r < .5 ? 'slash' : r < .72 ? 'grab' : r < .82 ? 'parry' : 'none'
-    m.dashAct = { act, at: 4 + Math.floor(cpuRand(m) * 14) }
+    const D = me.c.moves.dash
+    m.dashAct = { act, at: D.moveFrom + Math.floor(cpuRand(m) * (D.moveTo - D.moveFrom)) }
     return out
   }
   // 間合いに入っていれば技を振る

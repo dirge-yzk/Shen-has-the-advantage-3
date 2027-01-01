@@ -93,9 +93,10 @@ const CHARS = {
       // 地上 前・後ろスキル：ダッシュ。体をすり抜ける
       dash: {
         // 絵が4コマ（4コマ目が止まり）になったら、止まりのコマを使う。後ろへは back-dash の絵があれば使う
-        kind: 'dash', sheet: 'shen/dash', cells: nFrames('shen/dash') >= 4 ? [0, 1, 2, 1, 2, 3] : [0, 1, 2, 1, 2, 0], dur: [3, 4, 4, 4, 4, 12],
+        kind: 'dash', sheet: 'shen/dash', cells: nFrames('shen/dash') >= 4 ? [0, 1, 2, 1, 2, 3] : [0, 1, 2, 1, 2, 0], dur: [7, 3, 3, 3, 3, 12],
         backSheet: 'shen/back-dash', backCells: [0, 1, 2, 1, 2, 3],
-        moveFrom: 3, moveTo: 19, speed: 12.5, crouching: true, grabbable: true,
+        // 走り出す前に 7 フレーム固まり、その分速く走る（全体は 31 フレームのまま、距離は約 200 ドット）
+        moveFrom: 7, moveTo: 19, speed: 200 / 12, crouching: true, grabbable: true,
       },
       // ダッシュ中に攻撃：その場で斬る。斬る時に相手の方を向く
       dashSlash: {

@@ -309,7 +309,7 @@ function skillTests(check) {
     check('dash passes through', G.p[0].x > G.p[1].x, { x1: Math.round(G.p[0].x), x2: Math.round(G.p[1].x) })
   }
   // 8. ダッシュ斬り：通り抜ける前は表（右を押せばガード）、通り抜けた後は裏（右ではガードできない）
-  for (const [when, want] of [[4, 'block'], [17, 'hit']]) {
+  for (const [when, want] of [[11, 'block'], [17, 'hit']]) {
     const G = testGame(); place(G, 300, 440)
     const ev = runSim(G, 60, f => (f === 0 ? { r: 1, s: 1 } : f === when ? { a: 1 } : {}), () => ({ r: 1 }))
     const got = ev.find(e => (e.k === 'hit' || e.k === 'block') && e.p === 1)
