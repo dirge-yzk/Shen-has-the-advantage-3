@@ -51,6 +51,14 @@ function cpuInput(G, idx, m) {
     return out
   }
 
+  // スレッシュの鎖回し：決めたゲージまで回し、離すフレームに向きを入れる（前＝鎖を伸ばす、後ろ＝フック）
+  if (me.st === 'atk' && me.mv.kind === 'spin') {
+    if (me.gauge < (m.spinGoal || SIM.GAUGE_HALF)) { out.s = 1; if (m.spinWalk) hold(toward); return out }
+    if (m.spinAs === 'chain') hold(toward); else if (m.spinAs === 'hook') hold(-toward)
+    m.spinAs = null
+    return out
+  }
+
   // ダッシュ中の派生
   if (me.st === 'atk' && me.mv.kind === 'dash' && m.dashAct) {
     if (me.t === m.dashAct.at) {
@@ -90,7 +98,7 @@ function cpuInput(G, idx, m) {
   }
 
   // 相手の攻撃が見えたら、一度だけ守り方を決める
-  const threat = o.st === 'atk' && o.mv && o.mv.kind === 'strike' && dist < reachOf(o.mv) + 40
+  const threat = o.st === 'atk' && o.mv && ((o.mv.kind === 'strike' && dist < reachOf(o.mv) + 40) || (o.mv.kind === 'chain' && dist < o.mv.reach + 60))
   const air = o.st === 'air' || (o.st === 'atk' && o.mv && o.mv.air)
   if (threat) {
     if (m.seen !== o.mv || m.seenEnd < G.f) {
@@ -176,6 +184,15 @@ function cpuInput(G, idx, m) {
       Object.assign(out, m.plan(me, toward))
       return out
     }
+  }
+  if (me.ch === 'thresh' && dist > 130 && dist < 280 && cpuRand(m) < k.zone) {
+    // 離れていれば鎖を回す。ためたゲージが残っていれば、すぐ使うこともある
+    const g = me.gauge
+    m.spinGoal = g >= SIM.GAUGE_HALF && cpuRand(m) < .5 ? g : cpuRand(m) < .6 ? SIM.GAUGE_HALF : SIM.GAUGE
+    m.spinWalk = cpuRand(m) < .3
+    m.spinAs = dist > 200 || cpuRand(m) < .5 ? 'chain' : cpuRand(m) < .8 ? 'hook' : null
+    out.s = 1
+    return out
   }
   if (me.ch === 'shen' && dist > 160 && dist < 300 && cpuRand(m) < k.dash) {
     hold(toward); out.s = 1

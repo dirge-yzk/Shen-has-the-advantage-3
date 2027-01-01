@@ -102,6 +102,14 @@ function pose(p) {
       if (m.kind === 'rush') return [m.sheet, p.t < m.moveFrom ? 0 : p.t < m.moveTo ? Math.floor(p.t / 4) % 4 : 0]
       if (m.kind === 'leap') return [m.sheet, { crouch: 0, rise: 1, apex: 2, dive: 3 }[p.leapPh] ?? 0]
       if (m.kind === 'toss' && m.holdMax) return tossPose(p, m, t)
+      if (m.kind === 'spin') {
+        if (p.vx !== 0 && m.walkSheet && SHEETS[m.walkSheet]) { const i = Math.floor(t / 6) % 6; return [m.walkSheet, p.walkDir > 0 ? i : 5 - i] }
+        return [m.sheet, Math.floor(t / 5) % 4]
+      }
+      if (m.kind === 'chain') {
+        const ph = p.chain ? p.chain.ph : 'wind'
+        return [m.sheet, ph === 'wind' ? (t < m.wind0 ? 0 : m.mode === 'hook' ? 1 : 0) : ph === 'pull' ? m.pullCell : ph === 'done' ? m.recCell : m.outCell]
+      }
       if (m.kind === 'dash' && p.dashDir < 0 && m.backSheet && SHEETS[m.backSheet]) return [m.backSheet, cellOfMove({ ...m, cells: m.backCells }, t)]
       return [m.sheet, cellOfMove(m, t)]
     }
@@ -429,6 +437,15 @@ function drawHud(ctx, G) {
     ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(i ? x + bw - w : x, y, w, 2)
     txt(ctx, p.c.name + (G.p[0].ch === G.p[1].ch ? (i ? ' 2' : ' 1') : ''), i ? x + bw : x, y + 17, { align: i ? 'right' : 'left', size: 10 })
     txt(ctx, String(Math.ceil(p.hp / 10)), i ? x : x + bw, y + 17, { align: i ? 'left' : 'right', size: 9, color: '#ffe9a8' })
+    // スレッシュの鎖のゲージ（半分の所に目盛り）
+    if (p.ch === 'thresh') {
+      const gw = 70, gx = i ? x + bw - gw : x, gy = y + 24, k = p.gauge / SIM.GAUGE
+      ctx.fillStyle = '#1a1020'; ctx.fillRect(gx - 1, gy - 1, gw + 2, 6)
+      ctx.fillStyle = '#20302a'; ctx.fillRect(gx, gy, gw, 4)
+      ctx.fillStyle = p.gauge >= SIM.GAUGE ? '#aaffd0' : p.gauge >= SIM.GAUGE_HALF ? '#4fe09a' : '#2f8a60'
+      const w = Math.round(gw * k); ctx.fillRect(i ? gx + gw - w : gx, gy, w, 4)
+      ctx.fillStyle = '#1a1020'; ctx.fillRect(gx + gw / 2, gy, 1, 4)
+    }
     for (let k = 0; k < SIM.WINS; k++) {
       const cx = i ? x + bw - 60 - k * 10 : x + 60 + k * 10
       ctx.fillStyle = '#1a1020'; ctx.fillRect(cx - 4, y + 13, 8, 8)

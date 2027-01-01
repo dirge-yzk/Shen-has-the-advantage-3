@@ -323,9 +323,24 @@ const CHARS = {
           { frame: 0, flip: true, at: [164, 188] }, { frame: 1, flip: true, at: [95, 92] },
           { frame: 2, flip: true, at: [10, 184] }, { frame: 2, flip: true, at: [-30, 194] }],
       },
+      // 地上スキル（N・前・後ろ）：K を押し続けて鎖を回す（ゲージが増える。歩ける。ガードはできない）。
+      // 離したフレームの向きで、前＝鎖を伸ばす、後ろ＝フック、N・下＝何もしない（ゲージ半分以上で出る）
+      spin: { kind: 'spin', sheet: 'thresh/spin', cells: [0, 1, 2, 3], dur: [999], walk: [1, .8], walkSheet: 'thresh/spin-walk' },
+      // 鎖を伸ばす：物理。先だけが当たる。鎖全体に「止められる判定」（相手の攻撃・弾が触れると戻る）
+      chainThrow: {
+        kind: 'chain', mode: 'extend', sheet: 'thresh/chain-throw', cells: [0, 1, 2], dur: [5, 1, 10], hitCell: 1,
+        wind0: 5, outCell: 1, recCell: 2, rec: 10, from: [85, 64], tipY: 64, reach: 260, speed: [14, 20], back: 22,
+        dmg: [9, 12], guard: 'any', onBlock: -6, down: true,
+      },
+      // フック：弾。鎖を後ろへ回してから投げる。当たれば（ガードされても）引き寄せて、スレッシュが有利
+      hookThrow: {
+        kind: 'chain', mode: 'hook', sheet: 'thresh/hook-throw', cells: [0, 1, 2, 3], dur: [8, 5, 1, 12], hitCell: 2,
+        wind0: 8, outCell: 2, pullCell: 3, recCell: 3, rec: 12, from: [80, 100], tipY: 75, reach: 220, speed: [12, 17], back: 16,
+        pullTo: 70, dmg: [5, 7], adv: 3,
+      },
     },
     pickMove: (G, p, air, R) => air ? 'airChain' : R.down ? 'lowChain' : R.back ? 'chainUp' : R.fwd ? 'wideSwing' : 'jab',
-    pickSkill: (G, p, air, R) => null,
+    pickSkill: (G, p, air, R) => air ? null : R.down ? null : 'spin',
   },
 }
 

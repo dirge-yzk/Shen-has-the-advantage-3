@@ -10,6 +10,7 @@ const SIM = {
   BUF: 4, GRAB_WIN: 3, PREJUMP: 4, LAND: 4, DOWN_TIME: 50, WAKE: 18, WAKE_GUARD: 8,
   PARRIED_MAX: 60, TECH_STUN: 14,
   AIM_GRACE: 4, CHARGE: 42, AXE_HIT: 22, AXE_BLOCK: 16,
+  GAUGE: 80, GAUGE_HALF: 40, // スレッシュの鎖のゲージ（満タン＝2 ストック、半分＝1 ストック）
 }
 
 const noInput = () => ({ l: 0, r: 0, u: 0, d: 0, a: 0, s: 0 })
@@ -29,6 +30,7 @@ function newPlayer(ch, idx) {
     buf: 0, sbuf: 0, gbuf: 0, aT: 99, sT: 99,
     airDash: false, helpless: false, wakeT: 99, dashDir: 1, thrownCell: 0, thrownFace: 1, thrownBy: -1,
     chg: { l: 0, r: 0, d: 0 }, armorUsed: false, noDown: false, leapPh: '',
+    gauge: 0, chain: null, pulled: false,
     inp: noInput(), prev: noInput(), calm: 0,
   }
 }
@@ -79,7 +81,7 @@ function readButtons(p) {
 function startMove(G, p, id, o) {
   const m = p.c.moves[id]
   p.st = 'atk'; p.mv = m; p.t = 0; p.hitDone = false
-  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.aimT = 0; p.parryFromDash = false; p.leapRise = false
+  p.buf = p.sbuf = p.gbuf = 0; p.holdT = 0; p.aimT = 0; p.parryFromDash = false; p.leapRise = false; p.chain = null
   if (!m.air) p.vx = 0
   if (m.turn && o && o.x !== p.x) p.face = o.x > p.x ? 1 : -1
   if (m.kind !== 'counter' && m.kind !== 'throw') G.ev.push({ k: m.kind === 'dash' || m.kind === 'airdash' ? 'dash' : 'swing', p: p.idx })
@@ -141,6 +143,11 @@ function control(G, p, o) {
         if (o.st === 'atk' && o.mv.kind === 'leap') break
         p.leapStun = false; p.stun = Math.min(p.stun, 4)
       }
+      // フックで引き寄せられている間は動けない（スレッシュが潰されたら、すぐ放す）
+      if (p.pulled) {
+        if (o.st === 'atk' && o.mv.kind === 'chain' && o.chain && o.chain.ph === 'pull') break
+        p.pulled = false; p.stun = Math.min(p.stun, 4)
+      }
       if (--p.stun <= 0) setSt(p, R.down ? 'crouch' : 'idle')
       break
     case 'parried':
@@ -162,7 +169,7 @@ function endMove(p, R) { setSt(p, R.down ? 'crouch' : 'idle'); p.mv = null }
 function runMove(G, p, o, R) {
   const m = p.mv, t = p.t
   // 先に押した技を、3 フレーム以内ならつかみに切り替える（地上だけ）
-  if (!m.air && p.gbuf > 0 && t <= SIM.GRAB_WIN && ['strike', 'parry', 'dash', 'toss', 'rush', 'leap'].includes(m.kind)) {
+  if (!m.air && p.gbuf > 0 && t <= SIM.GRAB_WIN && ['strike', 'parry', 'dash', 'toss', 'rush', 'leap', 'spin'].includes(m.kind)) {
     startMove(G, p, 'grab'); return
   }
   switch (m.kind) {
@@ -203,7 +210,8 @@ function runMove(G, p, o, R) {
           p.vx = (tx - p.x) / left; p.vy = (ty - p.y) / left
         } else {
           const want = Math.abs(dx) - m.reach
-          p.vx = want > 0 ? Math.sign(dx) * Math.min(want / left + 1, 14) : 0
+          // 遠くから取ったとき（スレッシュの鎖）は、速く詰める
+          p.vx = want > 0 ? Math.sign(dx) * Math.min(want / left + 1, Math.abs(dx) > 200 ? 40 : 14) : 0
         }
       } else if (!m.air) p.vx = 0
       if (t === m.startup) {
@@ -297,6 +305,39 @@ function runMove(G, p, o, R) {
       p.vx = 0
       if (t >= m.total) endMove(p, R)
       break
+    case 'spin': {
+      // K を押している間は鎖を回し、ゲージが増える。相手の方を向き、前後に歩ける（下で止まる）
+      if (o.x !== p.x) p.face = o.x > p.x ? 1 : -1
+      const Q = rel(p)
+      if (p.inp.s) {
+        const d = Q.down ? 0 : Q.fwd ? 1 : Q.back ? -1 : 0
+        p.vx = d * p.face * (d > 0 ? m.walk[0] : m.walk[1]); p.walkDir = d
+        p.gauge = Math.min(SIM.GAUGE, p.gauge + 1)
+        break
+      }
+      // 離した：そのフレームの向きだけで決める（直前の向きは見ない。N で離してすぐガードできるように）
+      p.vx = 0
+      const lv = p.gauge >= SIM.GAUGE ? 2 : p.gauge >= SIM.GAUGE_HALF ? 1 : 0
+      if (lv && (Q.fwd || Q.back)) {
+        startMove(G, p, Q.fwd ? 'chainThrow' : 'hookThrow')
+        p.chain = { len: 0, ph: 'wind', lv }; p.gauge = 0
+        break
+      }
+      endMove(p, Q)
+      break
+    }
+    case 'chain': {
+      // 振りかぶり → 伸びる → 戻る（または引き寄せる）→ 隙
+      p.vx = 0
+      const c = p.chain
+      if (!c) { endMove(p, R); break }
+      if (t === m.startup) { c.ph = 'out'; c.len = 0; G.ev.push({ k: 'toss', p: p.idx }) }
+      if (c.ph === 'out' && c.len >= m.reach) c.ph = 'back'
+      if (c.ph === 'out') c.len = Math.min(m.reach, c.len + m.speed[c.lv - 1])
+      else if (c.ph === 'back') { c.len -= m.back; if (c.len <= 0) { c.len = 0; c.ph = 'done'; c.doneT = t } }
+      if (c.ph === 'done' && t >= c.doneT + m.rec) endMove(p, R)
+      break
+    }
     case 'throw':
       throwStep(G, p, o, m)
       if (p.st === 'atk' && p.mv === m && t >= m.total) endMove(p, R)
@@ -398,6 +439,11 @@ const chainLine = (p, fx, fy, tx, ty) => ({ x0: p.x + p.face * fx, y0: p.y + fy,
 function chainSeg(p) {
   if (p.st !== 'atk') return null
   const m = p.mv
+  if (m.kind === 'chain') {
+    const c = p.chain
+    if (!c || !c.len || (c.ph !== 'out' && c.ph !== 'back' && c.ph !== 'pull')) return null
+    return chainLine(p, m.from[0], m.from[1], m.from[0] + c.len, m.tipY)
+  }
   if (m.chain && m.kind === 'strike') {
     // 空中攻撃：3 フレームで伸びて、当たるコマの間は伸びきり、10 フレームで戻る
     const t = p.t - m.startup, back = 10
@@ -693,6 +739,82 @@ function shootDown(G) {
   }
   G.proj = G.proj.filter(x => !x.dead)
 }
+// ---- スレッシュの鎖 ----
+const chainBox = s => [Math.min(s.x0, s.x1), Math.min(s.y0, s.y1) - 8, Math.max(s.x0, s.x1), Math.max(s.y0, s.y1) + 8]
+function chainHits(G) {
+  for (const a of G.p) {
+    const c = a.chain
+    if (!c || a.st !== 'atk' || a.mv.kind !== 'chain') continue
+    const m = a.mv, d = G.p[1 - a.idx]
+    if (c.ph === 'pull') { pullStep(G, a, d, m, c); continue }
+    if (c.ph !== 'out') continue
+    const s = chainSeg(a)
+    if (!s) continue
+    // 止められる：相手の攻撃の当たる判定や、相手の弾が鎖のどこかに触れた（スレッシュはダメージを受けない）
+    const box = chainBox(s), hb = hitBox(d)
+    const ax = G.proj.find(x => x.o === d.idx && !x.dead && overlap(box, axeBox(x)))
+    if ((hb && overlap(hb, box)) || ax) {
+      if (ax) ax.dead = true
+      c.ph = 'back'
+      G.ev.push({ k: 'clash', x: s.x1, y: s.y1, p: d.idx, src: 'chain' })
+      continue
+    }
+    // 当たるのは先だけ
+    if (m.mode === 'hook' && passesAxes(d)) continue
+    const tip = [s.x1 - 14, s.y1 - 14, s.x1 + 14, s.y1 + 14]
+    const hurt = hurtBoxes(d).find(h => overlap(tip, h))
+    if (!hurt) continue
+    if (m.mode === 'extend') chainStrike(G, a, d, m, c, tip, hurt)
+    else hookHit(G, a, d, m, c, s)
+  }
+  G.proj = G.proj.filter(x => !x.dead)
+}
+// 鎖を伸ばす（物理）の先が当たった：当身で取れる。当たればダウン
+function chainStrike(G, a, d, m, c, tip, hurt) {
+  c.ph = 'back'
+  if (parrying(d) && d.mv.catches.includes(m.guard)) { parrySuccess(G, { a, d, hb: tip, hurt }); return }
+  const blocked = canGuard(d, a, m.guard)
+  const dir = Math.sign(d.x - a.x) || a.face, dmg = m.dmg[c.lv - 1]
+  G.stop = blocked ? SIM.STOP_BLOCK : SIM.STOP_HIT
+  G.ev.push({ k: blocked ? 'block' : 'hit', x: (tip[0] + tip[2]) / 2, y: (tip[1] + tip[3]) / 2, p: d.idx, dmg, src: 'chain' })
+  if (!blocked && armored(d)) {
+    d.armorUsed = true; dealDamage(G, d, dmg * 10)
+    G.ev.push({ k: 'armor', x: (tip[0] + tip[2]) / 2, y: (tip[1] + tip[3]) / 2, p: d.idx })
+    if (d.hp === 0) knockDown(G, d, dir)
+    return
+  }
+  dealDamage(G, d, blocked ? dmg : dmg * 10)
+  if (!blocked || d.hp === 0) { knockDown(G, d, dir); return }
+  // ガード：鎖が戻り終わって動けるまでの残りに、ガードの不利を足す
+  const remain = Math.ceil(c.len / m.back) + m.rec
+  d.stun = remain + m.onBlock; d.low = !!d.inp.d
+  d.st = 'block'; d.t = 0; d.mv = null; d.vx = 0; d.leapStun = false
+  d.pushV = dir * SIM.PUSH_BLOCK / SIM.PUSH_T; d.pushT = SIM.PUSH_T; d.pushFrom = -1
+}
+// フック（弾）の先が当たった：ガードされても引き寄せる。当身では取れない
+function hookHit(G, a, d, m, c, s) {
+  const blocked = canGuard(d, a, 'any')
+  const dir = Math.sign(d.x - a.x) || a.face, dmg10 = m.dmg[c.lv - 1] * 10
+  G.stop = blocked ? SIM.STOP_BLOCK : SIM.STOP_HIT
+  G.ev.push({ k: blocked ? 'block' : 'hit', x: s.x1, y: s.y1, p: d.idx, dmg: dmg10 / 10, src: 'hook' })
+  const low = blocked ? !!d.inp.d : d.st === 'crouch'
+  dealDamage(G, d, blocked ? Math.round(dmg10 / 10) : dmg10)
+  if (d.hp === 0) { knockDown(G, d, dir); c.ph = 'back'; return }
+  c.ph = 'pull'
+  d.st = blocked ? 'block' : 'hit'; d.t = 0; d.mv = null; d.vx = 0; d.vy = 0; d.stun = 999; d.pulled = true
+  d.low = low; d.pushT = 0; d.helpless = false; d.leapStun = false; d.airDash = false
+}
+// 引き寄せ：鎖を戻しながら相手を運ぶ。着いたら、スレッシュが adv フレーム先に動ける
+function pullStep(G, a, d, m, c) {
+  const end = m.pullTo - m.from[0]
+  c.len = Math.max(end, c.len - m.back)
+  d.x = Math.max(SIM.WALL, Math.min(SIM.STAGE - SIM.WALL, a.x + a.face * (m.from[0] + c.len)))
+  d.y = Math.max(0, d.y - 8)
+  if (c.len <= end) {
+    d.y = 0; d.pulled = false; d.stun = m.rec + m.adv
+    c.ph = 'done'; c.len = 0; c.doneT = a.t
+  }
+}
 function axeHits(G) {
   for (const x of G.proj) {
     const d = G.p[1 - x.o]
@@ -758,6 +880,7 @@ function step(G, i1, i2) {
   if (G.proj.length) moveAxes(G)
   if (G.phase === 'fight') {
     if (G.proj.length) shootDown(G)
+    if (G.p.some(p => p.chain)) chainHits(G)
     checkHits(G)
     checkThrows(G)
     if (G.proj.length) axeHits(G)

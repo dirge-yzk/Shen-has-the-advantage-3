@@ -854,7 +854,126 @@ function threshTests(check) {
     const late = landOf(36), early = landOf(8)
     check('thresh air chain: late = long landing', late === T.airChain.landLong && early === SIM.LAND, { late, early })
   }
-  // 2. CPU 同士（まだ鎖回しなどはない）
+  // 3. 鎖回しとゲージ
+  // 押した次のフレームからゲージが増える：n+1 フレーム押すと n
+  const spinFor = (G, n, extra = {}) => runSim(G, n + 4, f => ({ s: f >= 1 && f <= n + 1 ? 1 : 0, ...extra }), () => ({}))
+  {
+    const G = testGame(1, 'thresh', 'shen'); place(G, 300, 600)
+    spinFor(G, 30); const g1 = G.p[0].gauge, st1 = G.p[0].st
+    spinFor(G, 30); const g2 = G.p[0].gauge
+    spinFor(G, 25); const g3 = G.p[0].gauge
+    check('thresh gauge: half + half, kept after N release, max 80', g1 === 30 && st1 !== 'atk' && g2 === 60 && g3 === SIM.GAUGE, { g1, st1, g2, g3 })
+    resetRound(G)
+    check('thresh gauge resets each round', G.p[0].gauge === 0, { g: G.p[0].gauge })
+  }
+  {
+    // ゲージ半分未満で前に離しても、何も出ない（ゲージは残る）
+    const G = testGame(1, 'thresh', 'shen'); place(G, 300, 600)
+    const ids = []
+    runSim(G, 40, f => ({ s: f >= 1 && f <= 31 ? 1 : 0, r: f === 32 ? 1 : 0 }), () => ({}), G => { const p = G.p[0]; if (p.st === 'atk' && ids[ids.length - 1] !== p.mv.id) ids.push(p.mv.id); return false })
+    check('thresh: below half gauge, release fwd does nothing', ids.join() === 'spin' && G.p[0].gauge === 30, { ids, g: G.p[0].gauge })
+  }
+  {
+    // 離したフレームの向きだけで決める：後ろを押したまま離すとフック、1 フレーム前に後ろを離すと何も出ない
+    const idsOf = lift => {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 300, 600)
+      const ids = []
+      runSim(G, 70, f => ({ s: f >= 1 && f <= 46 ? 1 : 0, l: f >= 20 && f <= 47 - lift ? 1 : 0 }), () => ({}), G => { const p = G.p[0]; if (p.st === 'atk' && ids[ids.length - 1] !== p.mv.id) ids.push(p.mv.id); return false })
+      return { ids: ids.join(), g: G.p[0].gauge }
+    }
+    const a = idsOf(0), b = idsOf(1)
+    check('thresh: back on release frame -> hook; lifted 1F before -> nothing', a.ids === 'spin,hookThrow' && a.g === 0 && b.ids === 'spin' && b.g === 45, { a, b })
+  }
+  {
+    // N で離して、次のフレームから後ろを入れればガードできる（K を押したままではガードにならない）
+    let blockAfter = null, hitHolding = null
+    for (let af = 14; af < 40; af++) {
+      for (const rel of [true, false]) {
+        const G = testGame(1, 'thresh', 'shen'); place(G, 300, 390)
+        let res = null, at = -1
+        runSim(G, 70, f => rel ? ({ s: f >= 1 && f <= 30 ? 1 : 0, l: f >= 32 ? 1 : 0 }) : ({ s: 1, l: f >= 32 ? 1 : 0 }), f => ({ a: f === af ? 1 : 0 }), (G, ev) => {
+          const e = ev.find(e => e.p === 0 && (e.k === 'hit' || e.k === 'block')); if (e) { res = e.k; at = e.f; return true } return false
+        })
+        if (rel && at >= 33 && blockAfter === null) blockAfter = { af, at, res }
+        if (!rel && at >= 33 && hitHolding === null) hitHolding = { af, at, res }
+      }
+    }
+    check('thresh: release N then guard', blockAfter && blockAfter.res === 'block' && hitHolding && hitHolding.res === 'hit', { blockAfter, hitHolding })
+  }
+  // 4. 鎖を伸ばす
+  const chainAt = (dist, gauge, g, vs = 'shen', f2) => {
+    const G = testGame(1, 'thresh', vs); place(G, 250, 250 + dist); G.p[0].gauge = gauge
+    const ev = runSim(G, 90, f => ({ s: f === 1 ? 1 : 0, r: f === 2 ? 1 : 0 }), f2 || (() => GUARD[g]))
+    return { G, ev, hp: G.p[1].hp, st: G.p[1].st }
+  }
+  {
+    const a = chainAt(240, 40, 'none'), b = chainAt(240, 80, 'none'), c = chainAt(60, 80, 'none')
+    const down = r => r.ev.some(e => e.k === 'thud' && e.p === 1)
+    check('thresh chain: tip hits far, knocks down; damage 9 / 12', a.hp === SIM.HP - 90 && b.hp === SIM.HP - 120 && down(a) && down(b), { a: a.hp, b: b.hp })
+    check('thresh chain: only the tip hurts (too close misses)', c.hp === SIM.HP, { c: c.hp })
+  }
+  {
+    // ガードされた：スレッシュが 6 フレーム不利
+    const G = testGame(1, 'thresh', 'shen'); place(G, 250, 450); G.p[0].gauge = 40
+    let tA = -1, tD = -1, blocked = false
+    runSim(G, 120, f => ({ s: f === 1 ? 1 : 0, r: f === 2 ? 1 : 0 }), () => ({ r: 1 }), (G, ev) => {
+      if (ev.some(e => e.k === 'block')) blocked = true
+      if (blocked && G.stop === 0) { if (tA < 0 && canAct(G.p[0])) tA = G.f; if (tD < 0 && canAct(G.p[1])) tD = G.f }
+      return tA >= 0 && tD >= 0
+    })
+    check('thresh chain blocked: -6', blocked && tD - tA === CHARS.thresh.moves.chainThrow.onBlock, { adv: tD - tA })
+  }
+  {
+    // 鎖の途中に攻撃が当たると、止まって戻る（どちらもダメージなし）
+    let got = null
+    for (let af = 1; af < 30 && !got; af++) {
+      const r = chainAt(250, 40, 'none', 'shen', f => ({ a: f === af ? 1 : 0 }))
+      if (r.ev.some(e => e.k === 'clash' && e.src === 'chain') && r.hp === SIM.HP && r.G.p[0].hp === SIM.HP) got = { af }
+    }
+    check('thresh chain is stopped by a strike on the chain', !!got, got || {})
+    // オラフの斧が鎖に触れても止まる（斧も消える）
+    const G = testGame(1, 'thresh', 'olaf'); place(G, 250, 520); G.p[0].gauge = 40
+    const ev = runSim(G, 80, f => ({ s: f === 14 ? 1 : 0, r: f === 15 ? 1 : 0 }), f => ({ l: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }))
+    check('thresh chain is stopped by an axe', ev.some(e => e.k === 'clash' && e.src === 'chain') && !G.proj.length && G.p[0].hp === SIM.HP && G.p[1].hp === SIM.HP, { hp: [G.p[0].hp, G.p[1].hp] })
+  }
+  {
+    // 当身で先を取れる。遠くから取っても、シェンはスレッシュのところまで詰めて斬り返す
+    const G = testGame(1, 'thresh', 'shen'); place(G, 250, 500); G.p[0].gauge = 40
+    let near = null
+    const ev = runSim(G, 120, f => ({ s: f === 1 ? 1 : 0, r: f === 2 ? 1 : 0 }), f => ({ s: f >= 2 && f < 40 ? 1 : 0 }), (G, ev) => {
+      const h = ev.find(e => e.k === 'hit' && e.p === 0); if (h && near === null) near = Math.abs(G.p[0].x - G.p[1].x); return false
+    })
+    check('thresh chain: parried at long range, counter reaches', ev.some(e => e.k === 'parry') && G.p[0].hp < SIM.HP && near !== null && near < 130, { near, hp: G.p[0].hp })
+  }
+  // 5. フック
+  const hookAt = (dist, f2, vs = 'shen', gauge = 40) => {
+    const G = testGame(1, 'thresh', vs); place(G, 250, 250 + dist); G.p[0].gauge = gauge
+    let tA = -1, tD = -1, got = null
+    const ev = runSim(G, 160, f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }), f2, (G, ev) => {
+      for (const e of ev) if ((e.k === 'hit' || e.k === 'block') && e.p === 1 && !got) got = e.k
+      if (got && G.stop === 0 && !G.p[1].pulled) { if (tA < 0 && canAct(G.p[0])) tA = G.f; if (tD < 0 && canAct(G.p[1])) tD = G.f }
+      return tA >= 0 && tD >= 0
+    })
+    return { got, adv: tD - tA, d: Math.abs(G.p[0].x - G.p[1].x), hp: G.p[1].hp, ev }
+  }
+  {
+    const h = hookAt(200, () => ({})), b = hookAt(200, () => ({ r: 1 }))
+    check('thresh hook hits: pulls in, +3', h.got === 'hit' && h.adv === 3 && h.d <= 75 && h.hp === SIM.HP - 50, h)
+    check('thresh hook blocked: still pulls, +3, chip', b.got === 'block' && b.adv === 3 && b.d <= 75 && b.hp === SIM.HP - 5, b)
+  }
+  {
+    // 当身では取れない。シェンのダッシュはすり抜ける
+    const p = hookAt(200, f => ({ s: f >= 2 && f < 40 ? 1 : 0 }))
+    check('thresh hook: parry does not catch', p.got === 'hit' && !p.ev.some(e => e.k === 'parry'), { got: p.got })
+    let ok = null
+    for (let df = 4; df < 30 && !ok; df++) {
+      const G = testGame(1, 'thresh', 'shen'); place(G, 250, 470); G.p[0].gauge = 40
+      const ev = runSim(G, 80, f => ({ s: f === 1 ? 1 : 0, l: f === 2 ? 1 : 0 }), f => ({ l: f === df ? 1 : 0, s: f === df ? 1 : 0 }))
+      if (ev.some(e => e.k === 'dash' && e.p === 1 && e.f > 14) && !ev.some(e => e.p === 1 && e.src === 'hook')) ok = { df }
+    }
+    check('thresh hook: Shen dash passes through', !!ok, ok || {})
+  }
+  // 2. CPU 同士
   for (const [c1, c2, n] of [['thresh', 'shen', 6], ['shen', 'thresh', 4], ['thresh', 'olaf', 4]]) {
     const S = { wins: [0, 0, 0], bad: 0, stuck: 0, timeups: 0, rounds: 0, hits: {} }
     for (let s = 1; s <= n; s++) {
@@ -912,4 +1031,12 @@ const THRESH_SCENES = [
   ['下 攻撃', olafScene('thresh', 'shen', 250, 450, f => ({ d: 1, a: f === 1 ? 1 : 0 }), () => ({}), 13)],
   ['空中攻撃（鎖）', olafScene('thresh', 'shen', 250, 420, f => ({ u: f < 3 ? 1 : 0, a: f === 14 ? 1 : 0 }), () => ({}), 20)],
   ['投げ', olafScene('thresh', 'shen', 300, 360, f => (f === 1 ? { a: 1, s: 1 } : {}), () => ({}), 30)],
+  ['鎖を回す（ゲージ半分）', olafScene('thresh', 'shen', 250, 450, f => ({ s: f >= 1 ? 1 : 0 }), () => ({}), 42)],
+  ['回しながら歩く', olafScene('thresh', 'shen', 250, 450, f => ({ s: f >= 1 ? 1 : 0, r: f >= 20 ? 1 : 0 }), () => ({}), 50)],
+  ['鎖を伸ばす（伸びている所）', olafScene('thresh', 'shen', 200, 480, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, r: f === 46 ? 1 : 0 }), () => ({}), 64)],
+  ['鎖を伸ばす（当たった）', olafScene('thresh', 'shen', 200, 450, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, r: f === 46 ? 1 : 0 }), () => ({}), 80)],
+  ['フック（振りかぶり）', olafScene('thresh', 'shen', 200, 440, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, l: f === 46 ? 1 : 0 }), () => ({}), 52)],
+  ['フック（伸びている所）', olafScene('thresh', 'shen', 200, 440, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, l: f === 46 ? 1 : 0 }), () => ({}), 64)],
+  ['フック（引き寄せ）', olafScene('thresh', 'shen', 200, 420, f => ({ s: f >= 1 && f <= 45 ? 1 : 0, l: f === 46 ? 1 : 0 }), () => ({}), 80)],
+  ['ゲージ満タン', olafScene('thresh', 'thresh', 250, 450, f => ({ s: f >= 1 && f <= 85 ? 1 : 0 }), f => ({ s: f >= 1 && f <= 50 ? 1 : 0 }), 95)],
 ]
