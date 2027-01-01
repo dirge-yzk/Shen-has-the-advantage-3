@@ -19,10 +19,64 @@ function cpuRand(m) {
 
 // 相手の様子の写し
 function snap(o) {
-  return { st: o.st, t: o.t, x: o.x, y: o.y, vx: o.vx, mv: o.mv, face: o.face }
+  return { st: o.st, t: o.t, x: o.x, y: o.y, vx: o.vx, vy: o.vy, mv: o.mv, face: o.face }
 }
 
 function reachOf(mv) { return mv && mv.box ? mv.box[2] : 0 }
+
+// 遠くまで届く空中技（スレッシュの空中鎖）への守り。出るのが速く、見てからではガードが間に合わないので、
+// 跳んだのを見た時に守るかを決める。技を出し終えたら、着地に届きそうなら近づき、着地を予想して叩く。
+// 着地してすぐまた跳ぶのを繰り返されたら、着地を見た時から次の跳びを読んで守る
+// 繰り返された回数 n だけ、外す見込みを減らす
+const learn = (p, n) => 1 - (1 - p) * Math.pow(.6, n)
+
+function airWatch(G, me, foe, o, m, k, dist, toward, lag) {
+  const out = noInput()
+  const fa = foe.c.moves[foe.c.pickMove(G, foe, true, {})]
+  const up = o.st === 'prejump' || o.st === 'air' || (o.st === 'atk' && o.mv && o.mv.air)
+  const spent = o.st === 'atk' && o.mv && o.mv.air && o.t > o.mv.startup + o.mv.active
+  const hold = dir => { if (dir > 0) out.r = 1; else out.l = 1 }
+  if (up && !m.jumpSeen) {
+    m.jumpSeen = true; m.punTried = false
+    m.airRep = m.lastLand != null && G.f - m.lastLand < 24 ? (m.airRep || 0) + 1 : 0
+    // 読んで守っている間に跳ばれたら、そのまま守る。繰り返されるほど守りやすくなる（慣れ）
+    m.airAs = dist < reachOf(fa) + 70 && (m.readTo > G.f || cpuRand(m) < learn(k.guard, m.airRep)) ? 'guard' : null
+  }
+  if (!up && m.jumpSeen) {
+    m.jumpSeen = false; m.lastLand = G.f
+    m.readTo = m.airRep >= 1 && cpuRand(m) < learn(k.read, m.airRep - 1) ? G.f + 24 : 0
+  }
+  if (!up) {
+    // 次も跳ぶと読んで守る（近ければ読まずに、普段どおり）
+    if (m.readTo > G.f && dist > 110 && (canAct(me) || me.st === 'block')) { hold(-toward); return out }
+    return null
+  }
+  // 着地を予想する：いまの相手の高さを、見た時から lag フレーム進めて求め、そこから着地までのフレームと場所
+  let reachable = false
+  if (o.st !== 'prejump') {
+    let y = o.y, vy = o.vy, x = o.x
+    for (let i = 0; i < lag && y > 0; i++) { vy -= foe.c.gravity; y += vy; x += o.vx }
+    let tl = 0
+    while (y > 0 && tl < 120) { vy -= foe.c.gravity; y += vy; x += o.vx; tl++ }
+    const d = Math.abs(x - me.x)
+    const N = me.c.moves[me.c.pickMove(G, me, false, {})], F = me.c.moves[me.c.pickMove(G, me, false, { fwd: 1 })]
+    reachable = d - tl * me.c.walkF < reachOf(F) - 10
+    // 着地に合わせて叩く
+    const mv = d < reachOf(N) - 10 ? N : d < reachOf(F) - 10 ? F : null
+    if (canAct(me) && !m.punTried && mv && tl <= mv.startup && tl >= mv.startup - 4) {
+      m.punTried = true
+      if (cpuRand(m) < k.punish) { out.a = 1; if (mv === F) hold(toward); return out }
+    }
+  }
+  // 出すまでは守る。出し終えたら、着地に届きそうなら近づく。跳びを繰り返されていれば、守ったまま下がる
+  const guarding = m.airAs === 'guard' && (canAct(me) || me.st === 'block')
+  if (guarding && !spent) { hold(-toward); return out }
+  if (guarding && spent) {
+    if (reachable) { hold(toward); return out }
+    if (m.airRep >= 1) { hold(-toward); return out }
+  }
+  return null
+}
 
 function cpuInput(G, idx, m) {
   const me = G.p[idx], foe = G.p[1 - idx], k = m.k
@@ -96,6 +150,10 @@ function cpuInput(G, idx, m) {
       }
     }
   }
+
+  // 遠くまで届く空中技を持つ相手の跳び
+  const fa = foe.c.moves[foe.c.pickMove(G, foe, true, {})]
+  if (reachOf(fa) >= 120) { const a = airWatch(G, me, foe, o, m, k, dist, toward, m.hist.length - 1); if (a) return a }
 
   // 相手の攻撃が見えたら、一度だけ守り方を決める
   const threat = o.st === 'atk' && o.mv && ((o.mv.kind === 'strike' && dist < reachOf(o.mv) + 40) || (o.mv.kind === 'chain' && dist < o.mv.reach + o.mv.from[0] + 40))

@@ -1092,6 +1092,36 @@ function threshTests(check) {
     }
     check('thresh air hook is stopped by an attack on the chain', !!stop, stop || {})
   }
+  // 空中鎖の連打（跳ぶたびに 攻撃）に CPU が負け続けないか。前へ跳ぶ連打は着地を叩いて勝つ。
+  // 真上・後ろへの連打は、ガードして下がれば届かないので、倒されるラウンドが半分を超えない
+  {
+    const bot = dir => (me, o, f) => {
+      const b = noInput(), tw = o.x > me.x ? 1 : -1, d = dir * tw
+      if (canAct(me) || me.st === 'prejump') { if (canAct(me)) b.u = 1; if (d) b[d > 0 ? 'r' : 'l'] = 1 } else if (me.y > 30) b.a = f % 2
+      return b
+    }
+    const spam = (dir, foe, lv, seed, side) => {
+      const G = newGame({ seed, p1: side ? foe : 'thresh', p2: side ? 'thresh' : foe })
+      const bi = side ? 1 : 0, c = makeCpu(seed * 5 + 2, lv), B = bot(dir)
+      const r = { rounds: 0, cpuKo: 0, cpuWon: false }
+      for (let f = 0; f < 60 * 60 * 12 && G.phase !== 'end'; f++) {
+        const b = B(G.p[bi], G.p[1 - bi], f), ci = cpuInput(G, 1 - bi, c)
+        step(G, bi ? ci : b, bi ? b : ci); G.ev.length = 0
+        if (G.phase === 'ko' && G.pt === 1) { r.rounds++; if (G.p[1 - bi].hp === 0) r.cpuKo++ }
+      }
+      r.cpuWon = G.result === 1 - bi
+      return r
+    }
+    for (const lv of ['normal', 'hard']) for (const [name, dir] of [['forward', 1], ['up', 0], ['back', -1]]) {
+      const S = { rounds: 0, cpuKo: 0, cpuWins: 0, matches: 0 }
+      for (const foe of ['shen', 'olaf', 'thresh']) for (let s = 1; s <= 2; s++) {
+        const r = spam(dir, foe, lv, s * 7 + 1, s % 2)
+        S.rounds += r.rounds; S.cpuKo += r.cpuKo; S.cpuWins += r.cpuWon ? 1 : 0; S.matches++
+      }
+      const ok = dir > 0 ? S.cpuWins === S.matches : S.cpuKo <= S.rounds / 2
+      check(`${lv} CPU is not shut out by jump ${name} + air chain spam`, ok, S)
+    }
+  }
   // 2. CPU 同士
   const ALL = {}
   for (const [c1, c2, n] of [['thresh', 'shen', 6], ['shen', 'thresh', 4], ['thresh', 'olaf', 4], ['olaf', 'thresh', 4], ['thresh', 'thresh', 4]]) {
