@@ -581,6 +581,23 @@ function olafTests(check) {
     check('air dash passes through axe', ok, info)
   }
   {
+    // 攻撃で弾を撃ち落とせる（シェンの N 攻撃で、まっすぐの斧を消す）
+    let got = null
+    for (let af = 10; af < 80 && !got; af++) {
+      const G = testGame(1, 'olaf', 'shen'); place(G, 250, 470)
+      const ev = runSim(G, 120, f => ({ r: f === 1 ? 1 : 0, s: f === 1 ? 1 : 0 }), f => ({ a: f === af ? 1 : 0 }))
+      if (ev.some(e => e.k === 'clash' && e.src === 'shoot') && !ev.some(e => e.p === 1 && e.src === 'axe')) got = { af, hp: G.p[1].hp }
+    }
+    check('strike shoots down axe', got && got.hp === SIM.HP, got || {})
+    // 自分の弾は落とさない（オラフの N 攻撃の判定に、止まった自分の斧を置く）
+    const G = testGame(1, 'olaf', 'shen'); place(G, 300, 600)
+    G.phase = 'fight'
+    G.proj.push({ o: 0, kind: 'straight', dmg: 7, dmg10: 70, t: 0, hold: 0, x: 300 + 60, y: 80, vx: 0, vy: 0, g: 0 })
+    let kept = true
+    runSim(G, 14, f => ({ a: f === 1 ? 1 : 0 }), () => ({}), G => { for (const x of G.proj) x.vx = x.vy = 0; if (!G.proj.length) kept = false; return false })
+    check('own axe is not shot down', kept, {})
+  }
+  {
     // 山なりの斧を投げてからつかむ。投げの間に斧が落ちてきても、投げは最後まで続く
     let tried = 0, bad = 0
     for (let gf = 26; gf <= 60; gf += 2) {

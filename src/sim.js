@@ -658,6 +658,19 @@ function moveAxes(G) {
   }
   G.proj = G.proj.filter(x => !x.dead)
 }
+// 物理の攻撃の当たる判定が、相手の弾に触れたら、弾は消える（攻撃はそのまま続く）
+function shootDown(G) {
+  for (const a of G.p) {
+    const hb = hitBox(a)
+    if (!hb) continue
+    for (const x of G.proj) {
+      if (x.o === a.idx || x.dead || !overlap(hb, axeBox(x))) continue
+      x.dead = true
+      G.ev.push({ k: 'clash', x: x.x, y: x.y, p: a.idx, src: 'shoot' })
+    }
+  }
+  G.proj = G.proj.filter(x => !x.dead)
+}
 function axeHits(G) {
   for (const x of G.proj) {
     const d = G.p[1 - x.o]
@@ -722,6 +735,7 @@ function step(G, i1, i2) {
   faceEachOther(G)
   if (G.proj.length) moveAxes(G)
   if (G.phase === 'fight') {
+    if (G.proj.length) shootDown(G)
     checkHits(G)
     checkThrows(G)
     if (G.proj.length) axeHits(G)
